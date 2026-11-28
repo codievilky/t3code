@@ -55,6 +55,15 @@ function limitTone(left: number): UsageTone {
   return null;
 }
 
+function quotaPeriodLabel(window: Pick<ServerProviderUsageWindow, "kind" | "label">, week: string) {
+  if (window.kind === "session") return "5h";
+  if (window.kind === "weekly") return week;
+  return window.label;
+}
+
+const supportsShortPeriods = (driver: ServerProvider["driver"] | undefined) =>
+  driver === "antigravity" || driver === "claudeAgent";
+
 /** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
 export function ThreadDetailsUsage({
   providerInstanceId,
@@ -67,6 +76,8 @@ export function ThreadDetailsUsage({
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
+  const driver = providers.find((provider) => provider.instanceId === providerInstanceId)?.driver;
+  const shortPeriods = model !== null && supportsShortPeriods(driver);
   if (!resolved && quotas.length === 0) return null;
 
   return (
@@ -77,10 +88,19 @@ export function ThreadDetailsUsage({
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         {resolved?.kind === "pool"
-          ? resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
+          ? resolved.windows.map((window) => (
+              <PoolRow
+                key={window.id}
+                window={window}
+                now={now}
+                shortPeriods={
+                  model !== null && supportsShortPeriods(window.members[0]?.account.driver)
+                }
+              />
+            ))
           : resolved &&
             (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
-              <InstanceRows limits={resolved.limits} now={now} />
+              <InstanceRows limits={resolved.limits} now={now} shortPeriods={shortPeriods} />
             )}
         {quotas.map(({ key, accountLabel, window }) => (
           <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
@@ -93,9 +113,11 @@ export function ThreadDetailsUsage({
 function InstanceRows({
   limits,
   now,
+  shortPeriods,
 }: {
   readonly limits: ServerProviderUsageLimits;
   readonly now: number;
+  readonly shortPeriods: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -112,7 +134,9 @@ function InstanceRows({
       />
     );
   }
-  return limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />);
+  return limits.windows.map((window) => (
+    <LimitRow key={window.id} window={window} now={now} shortPeriods={shortPeriods} />
+  ));
 }
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
@@ -186,10 +210,12 @@ function LimitRow({
   window,
   now,
   accountLabel,
+  shortPeriods = false,
 }: {
   readonly window: ServerProviderUsageWindow;
   readonly now: number;
   readonly accountLabel?: string;
+  readonly shortPeriods?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -200,7 +226,8 @@ function LimitRow({
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   return (
     <UsageRow
-      label={window.label}
+      label={shortPeriods ? quotaPeriodLabel(window, gt("Week")) : window.label}
+      fullLabel={window.label}
       fill={left}
       tone={limitTone(left)}
       tick={timeLeft}
@@ -232,7 +259,15 @@ function LimitRow({
   );
 }
 
-function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly now: number }) {
+function PoolRow({
+  window,
+  now,
+  shortPeriods,
+}: {
+  readonly window: LimitPoolWindow;
+  readonly now: number;
+  readonly shortPeriods: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
@@ -251,7 +286,8 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
       : null;
   return (
     <UsageRow
-      label={window.label}
+      label={shortPeriods ? quotaPeriodLabel(window, gt("Week")) : window.label}
+      fullLabel={window.label}
       fill={left}
       tone={limitTone(left)}
       tick={window.paceRemainingPercent}
@@ -296,6 +332,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
 /** One label, hairline, and value row; the whole row opens the details tooltip. With `opensUsage` it links to the usage page. */
 function UsageRow({
   label,
+  fullLabel = label,
   fill,
   tone,
   tick = null,
@@ -306,6 +343,7 @@ function UsageRow({
   opensUsage = false,
 }: {
   readonly label: string;
+  readonly fullLabel?: string;
   /** Bar fill from 0 to 100. Null hides the bar. */
   readonly fill: number | null;
   readonly tone: UsageTone;
@@ -319,7 +357,7 @@ function UsageRow({
 }) {
   const gt = useGT();
   const rowProps = {
-    "aria-label": gt("{label}: {value}", { label, value: ariaValue }),
+    "aria-label": gt("{label}: {value}", { label: fullLabel, value: ariaValue }),
     className: cn(
       "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
       opensUsage

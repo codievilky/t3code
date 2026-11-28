@@ -4314,6 +4314,7 @@
   "7c1d4c58aeb9e1b3": "Context: {used}% used",
   "4214d97447ddd9e9": "Context: {usedTokens} tokens used",
   "66be4fb43249bbd2": "{used} of {max} tokens",
+  "7230aa962e07bf63": "Week",
   "ee3ae58c8b38a425": "{left}% left",
   "ebb26f93fb83a71b": "{label}: {left}% left",
   "1b16346722b65812": "{timeLeft}% of the window left",
