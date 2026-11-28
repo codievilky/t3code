@@ -124,4 +124,73 @@ describe("resolveThreadDetailsLimits", () => {
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
   });
+
+  it("uses the selected Antigravity family, including its default alias and separate Gemini pools", () => {
+    const windows = [
+      { id: "gemini-5h", kind: "session", label: "Gemini · 5h", usedPercent: 20 },
+      { id: "gemini-weekly", kind: "weekly", label: "Gemini · Weekly", usedPercent: 30 },
+      { id: "3p-weekly", kind: "weekly", label: "Claude and GPT · Weekly", usedPercent: 80 },
+      {
+        id: "gemini-argon-weekly",
+        kind: "weekly",
+        label: "Gemini Argon · Weekly",
+        usedPercent: 40,
+      },
+    ] as const;
+    const provider: ServerProvider = {
+      ...claudeInstance({ checkedAt, windows }),
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-4-hydrogen",
+          aliases: ["antigravity-default"],
+          name: "Gemini",
+          isCustom: false,
+          capabilities: null,
+        },
+      ],
+    };
+    for (const [model, ids] of [
+      ["antigravity-default", ["gemini-5h", "gemini-weekly"]],
+      ["ag/gemini-4-argon", ["gemini-argon-weekly"]],
+      ["claude-opus-4-6-thinking", ["3p-weekly"]],
+      ["gpt-oss-120b", ["3p-weekly"]],
+      ["gemini-4-carbon", []],
+    ] as const) {
+      const resolved = resolveThreadDetailsLimits(instanceId, model, [provider], [], now);
+      expect(
+        resolved?.kind === "instance" ? resolved.limits.windows.map((window) => window.id) : [],
+      ).toEqual(ids);
+    }
+  });
+
+  it("keeps shared Claude limits and excludes another model's weekly limit in native and hub views", () => {
+    const shared = limitsAt(25).windows[0]!;
+    const windows = [
+      shared,
+      { ...shared, id: "seven_day", kind: "weekly", label: "Weekly" },
+      { ...shared, id: "seven_day_sonnet", kind: "weekly", label: "Weekly · Sonnet" },
+      { ...shared, id: "seven_day_opus", kind: "weekly", label: "Weekly · Opus" },
+    ] as const;
+    const limits = { checkedAt, windows };
+    const model = "claude-sonnet-4-6[1m]";
+    const own = resolveThreadDetailsLimits(instanceId, model, [claudeInstance(limits)], [], now);
+    const pooled = resolveThreadDetailsLimits(
+      instanceId,
+      model,
+      [claudeInstance(unsupported)],
+      [hub("Hub", [{ id: "a.json", limits }])],
+      now,
+    );
+    expect(own?.kind === "instance" && own.limits.windows.map(({ id }) => id)).toEqual([
+      "five_hour",
+      "seven_day",
+      "seven_day_sonnet",
+    ]);
+    expect(pooled?.kind === "pool" && pooled.windows.map(({ id }) => id)).toEqual([
+      "five_hour",
+      "seven_day",
+      "seven_day_sonnet",
+    ]);
+  });
 });
