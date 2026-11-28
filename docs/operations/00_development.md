@@ -80,6 +80,32 @@ vp run dist:desktop:win
 
 Run `vp run dist:desktop:artifact --help` for `--arch`, `--signed`, and `--keep-stage`.
 
+### Update the local Antigravity Nightly on macOS
+
+The `local/antigravity-quota` branch carries the local Antigravity changes. It tracks the copy on `fork`, while `origin/main` supplies the official code. In a fresh checkout of the personal fork, set up the remotes and branch as follows.
+
+```sh
+git clone git@github.com:codievilky/t3code.git
+cd t3code
+git remote rename origin fork
+git remote add origin git@github.com:pingdotgg/t3code.git
+git switch --track -c local/antigravity-quota fork/local/antigravity-quota
+```
+
+Double-click `scripts/update-local-t3.command` in Finder or run it from Terminal. It fetches official `main`, rebases the local commits, runs the quota tests, builds the app, and verifies the restarted backend at `/Applications/T3 Code (Nightly).app`. On a conflict it aborts the rebase before replacing the app. It saves the previous app in `~/Library/Application Support/T3 Code Local Builds/Backups`.
+
+To inspect an update or do the rebase by hand, start from a clean checkout.
+
+```sh
+./scripts/update-local-t3.command --check
+git switch local/antigravity-quota
+git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+git rebase origin/main
+./scripts/update-local-t3.command --build-only
+```
+
+After reviewing the rebased changes, run `./scripts/update-local-t3.command` to install and relaunch the system app. Open **Usage → Limits** to check that the Antigravity account cards load. To publish updated commits, push `local/antigravity-quota` to `fork`. If the rebase rewrote a published history, review the fork's current head before updating that branch with `--force-with-lease`.
+
 ### Linux AppImage prerequisites
 
 Build on Linux (the browser-secret helper links against `libsecret`). Install Rust stable (`rustup`), C/C++ build tools, `libsecret` dev headers, `pkg-config`, ImageMagick, and Electron runtime libs (`gtk3`, `nss`, `alsa`, `gbm`):
