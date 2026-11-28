@@ -89,6 +89,11 @@ export const antigravityServesT3Code = (version: string) => {
   return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
 };
 
+export const antigravitySupportsFileQuota = (version: string | null) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed !== undefined && compareVersions(parsed, [1, 5, 16]) >= 0;
+};
+
 export const antigravityAppendsSystemPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
 ) => {

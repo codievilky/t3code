@@ -39,6 +39,7 @@ import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import { makeAntigravityUsageLimits } from "../antigravityUsageLimits.ts";
 import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
@@ -650,10 +651,27 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    const quotaReader =
+      auth.authMethod === "oauth-personal"
+        ? yield* makeAntigravityUsageLimits({
+            profileDirectory,
+            environment: processEnvironment,
+            acquire: installation.acquire(settings.binaryPath, processEnvironment),
+          })
+        : undefined;
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
       probe,
+      ...(quotaReader
+        ? {
+            readUsageLimits: (version: string | null) =>
+              authFlow.withProcess(Effect.void, quotaReader(version)).pipe(
+                Effect.scoped,
+                Effect.orElseSucceed(() => undefined),
+              ),
+          }
+        : {}),
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>

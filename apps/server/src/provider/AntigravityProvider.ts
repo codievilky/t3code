@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
@@ -204,6 +205,9 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
+  readonly readUsageLimits?: (
+    version: string | null,
+  ) => Effect.Effect<ServerProviderUsageLimits | undefined>;
   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
   readonly auth?: { readonly type: string; readonly label: string };
   /** Modes the last session advertised, saved because initialize alone does not report them. */
@@ -392,6 +396,26 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       provider: ProviderDriverKind.make("antigravity"),
       packageName: null,
     });
+  const checkUsageLimits = Effect.fn("AntigravityProvider.checkUsageLimits")(function* () {
+    const before = yield* SubscriptionRef.get(metadata);
+    if (
+      !options.readUsageLimits ||
+      !before.draft.installed ||
+      before.draft.auth.status === "unauthenticated"
+    )
+      return;
+    const usageLimits = yield* options.readUsageLimits(before.draft.version);
+    if (usageLimits === undefined) return;
+    return yield* SubscriptionRef.modifySome(metadata, (state) => {
+      if (state.authRevision !== before.authRevision) return [undefined, Option.none()];
+      return [
+        usageLimits,
+        Equal.equals(state.draft.usageLimits, usageLimits)
+          ? Option.none()
+          : Option.some({ ...state, draft: { ...state.draft, usageLimits } }),
+      ];
+    });
+  });
   const managed = yield* makeManagedServerProvider({
     resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
     getSettings: Effect.succeed(settings),
@@ -399,6 +423,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
+    ...(options.readUsageLimits ? { checkUsageLimits: checkUsageLimits() } : {}),
     enrichSnapshot: ({ publishSnapshot }) =>
       SubscriptionRef.changes(metadata).pipe(
         Stream.runForEach((state) =>
@@ -534,28 +559,31 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
-      state.draft.supportedRuntimeModes,
-      {
-        authRevision: state.authRevision + 1,
-        draft: {
-          ...state.draft,
-          auth: {
-            status: "unauthenticated",
-            ...(usesCredentials ? options.auth : {}),
+    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
+      const { usageLimits: _usageLimits, ...draft } = state.draft;
+      return [
+        draft.supportedRuntimeModes,
+        {
+          authRevision: state.authRevision + 1,
+          draft: {
+            ...draft,
+            auth: {
+              status: "unauthenticated",
+              ...(usesCredentials ? options.auth : {}),
+            },
+            status: "warning",
+            message: signInMessage,
+            checkedAt: updatedAt,
+            models: [],
+            slashCommands: [],
+            skills: [],
+            workspaceSnapshots: [],
+            supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
+            supportsTextGeneration: false,
           },
-          status: "warning",
-          message: signInMessage,
-          checkedAt: updatedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          workspaceSnapshots: [],
-          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
-          supportsTextGeneration: false,
-        },
-      } satisfies AntigravityProviderState,
-    ]);
+        } satisfies AntigravityProviderState,
+      ];
+    });
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
     discoveredSkills.clear();
     workspaceCommands.clear();
@@ -595,7 +623,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   return {
-    snapshot: { ...managed, getSnapshot },
+    snapshot: {
+      ...managed,
+      getSnapshot,
+      ...(options.readUsageLimits
+        ? {
+            // The catalog draft owns Antigravity's quota state alongside its account lifecycle.
+            streamChanges: managed.streamChanges.pipe(
+              Stream.map(({ usageLimits: _previous, ...snapshot }) => {
+                const { usageLimits } = SubscriptionRef.getUnsafe(metadata).draft;
+                return usageLimits ? { ...snapshot, usageLimits } : snapshot;
+              }),
+            ),
+          }
+        : {}),
+    },
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,

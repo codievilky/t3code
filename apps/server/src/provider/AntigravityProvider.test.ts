@@ -14,6 +14,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -140,6 +141,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly readUsageLimits?: () => Effect.Effect<NonNullable<ServerProvider["usageLimits"]>>;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -155,6 +157,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
+      ...(options.readUsageLimits ? { readUsageLimits: options.readUsageLimits } : {}),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
@@ -362,6 +365,39 @@ describe("Antigravity model catalog", () => {
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
+  it.effect(
+    "publishes native quota refreshes and clears those limits when the account signs out",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* Ref.make(0);
+        const limits = {
+          checkedAt: "2026-11-28T04:00:00.000Z",
+          windows: [
+            { id: "gemini-5h", kind: "session" as const, label: "Gemini", usedPercent: 40 },
+          ],
+        };
+        const harness = yield* makeHarness({
+          readUsageLimits: () => Ref.update(reads, (count) => count + 1).pipe(Effect.as(limits)),
+        });
+        yield* Deferred.succeed(harness.initialProbe, initializeResult);
+        yield* harness.provider.snapshot.refresh;
+        expect(yield* Ref.get(reads)).toBe(0);
+        const update = yield* harness.provider.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* harness.provider.snapshot.refreshUsage ?? Effect.void;
+        expect(yield* Ref.get(reads)).toBe(1);
+        expect(Option.getOrUndefined(yield* Fiber.join(update))?.usageLimits).toEqual(limits);
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
+        yield* harness.provider.onSignedOut;
+        yield* harness.provider.snapshot.refreshUsage ?? Effect.void;
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        expect(yield* Ref.get(reads)).toBe(1);
+      }),
+  );
+
   it.effect("does not probe or run helper safety checks while disabled", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ enabled: false });
