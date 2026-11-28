@@ -86,6 +86,24 @@ if [ ! -x "$tools/node_modules/.bin/node" ] || [ ! -x "$tools/node_modules/.bin/
   npm install --prefix "$tools" --no-audit --no-fund "node@$node_version" "pnpm@$pnpm_version"
 fi
 export PATH="$tools/node_modules/.bin:$repo/node_modules/.bin:$PATH"
+if [ ! -e .env ] && [ ! -e .env.local ]; then
+  cp -n .env.example .env
+fi
+node --input-type=module - <<'NODE'
+import { loadRepoEnv } from './scripts/lib/public-config.ts';
+
+const config = loadRepoEnv();
+const required = [
+  'T3CODE_CLERK_PUBLISHABLE_KEY',
+  'T3CODE_CLERK_JWT_TEMPLATE',
+  'T3CODE_RELAY_URL',
+];
+const missing = required.filter((key) => !config[key]?.trim());
+if (missing.length > 0) {
+  console.error(`T3 Connect 构建配置缺失：${missing.join(', ')}。请参考 .env.example 补齐。`);
+  process.exitCode = 1;
+}
+NODE
 pnpm install --frozen-lockfile
 vp test run apps/server/src/provider/antigravityUsageLimits.test.ts apps/server/src/provider/AntigravityProvider.test.ts
 
@@ -158,9 +176,10 @@ def executable(pid):
 
 def backend():
     try:
-        return int(json.loads(runtime.read_bytes())['pid'])
+        state = json.loads(runtime.read_bytes())
+        return int(state['pid']), state.get('serverVersion')
     except (OSError, KeyError, TypeError, ValueError):
-        return None
+        return None, None
 
 def wait_for(predicate, seconds, failure):
     until = time.monotonic() + seconds
@@ -177,7 +196,7 @@ assert candidate['CFBundleShortVersionString'] == version
 installed_exe = str(installed / 'Contents/MacOS' / candidate['CFBundleExecutable'])
 old = details(installed) if installed.exists() else None
 assert old is None or old['CFBundleIdentifier'] == expected_id
-old_backend = backend()
+old_backend, _ = backend()
 if old_backend and executable(old_backend) not in ('', installed_exe):
     raise SystemExit('另一个 T3 后端正在运行，请先退出该副本。')
 
@@ -206,12 +225,14 @@ with tempfile.TemporaryDirectory(prefix='.t3-local-update-', dir=installed.paren
 
 if backup is not None:
     print(f'原版备份：{backup}', flush=True)
+print(f'已安装 {version}，正在启动新版后端。', flush=True)
 subprocess.run(['/usr/bin/open', '-n', str(installed)], check=True)
 def running_new_backend():
-    pid = backend()
-    return pid is not None and pid != old_backend and executable(pid) == installed_exe
+    pid, backend_version = backend()
+    return (pid is not None and pid != old_backend and backend_version == version
+            and executable(pid) == installed_exe)
 
-wait_for(running_new_backend, 40, '新版后端未能启动，请检查 T3 日志。')
+wait_for(running_new_backend, 120, '已安装新版，但 120 秒内未确认后端就绪。请检查 T3 日志。')
 record = support / 'installed-source'
 temporary = record.with_suffix('.tmp')
 temporary.write_text(f'{commit} {version}\n')
