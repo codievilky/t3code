@@ -22,10 +22,15 @@ vi.mock("../../state/server", async () => {
           _registry: unknown,
           input: {
             readonly environmentId: string;
-            readonly input?: { readonly limitsOnly?: boolean; readonly fresh?: boolean };
+            readonly input?: {
+              readonly limitsOnly?: boolean;
+              readonly fresh?: boolean;
+              readonly includeOnDemandLimits?: boolean;
+            };
           },
         ) => {
           expect(input.input?.limitsOnly).toBe(true);
+          expect(input.input?.includeOnDemandLimits).toBe(true);
           state.fresh.push(input.input?.fresh);
           return Effect.promise(() => state.refresh(input.environmentId)).pipe(
             Effect.flatMap((result) =>
@@ -69,4 +74,17 @@ it("skips an automatic refresh inside the throttle window without touching the o
   expect(failures([a])).toEqual([]);
   // Only the user's refreshes reached the server, and each asked providers to read again.
   expect(state.fresh).toEqual([true, true]);
+});
+
+it("keeps an environment id containing a comma as one environment", async () => {
+  const id = EnvironmentId.make("lab,west");
+  const requested: string[] = [];
+  const { registry, failures } = setup((environmentId) => {
+    requested.push(environmentId);
+    return Promise.resolve(failure);
+  });
+  failures([id]);
+  await refreshEnvironmentLimits(registry, id);
+  expect(requested).toEqual(["lab,west"]);
+  expect(failures([id])).toEqual([id]);
 });

@@ -3365,6 +3365,7 @@ export const layerWsRpc = (
                   input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
                   providerRegistry.refreshUsageLimits(input.instanceId, {
                     fresh: input.fresh === true,
+                    includeOnDemandLimits: input.includeOnDemandLimits === true,
                   }),
                 ],
                 { concurrency: "unbounded", discard: true },

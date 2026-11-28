@@ -16,7 +16,7 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -211,6 +211,7 @@ export function UsagePage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
+  const refreshedLimitsOnEntry = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
@@ -281,7 +282,7 @@ export function UsagePage() {
               () =>
                 refreshProviders({
                   environmentId,
-                  input: { limitsOnly: true, fresh: !automatic },
+                  input: { limitsOnly: true, fresh: !automatic, includeOnDemandLimits: true },
                 }),
               automatic,
             );
@@ -353,23 +354,24 @@ export function UsagePage() {
       setIsRefreshing(false);
     });
   };
-  const connectedLimitsEnvironments = environmentIdsKey(
-    [...presentations]
-      .filter(
-        ([environmentId, presentation]) =>
-          presentation.connection.phase === "connected" &&
-          presentation.serverConfig !== null &&
-          (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
-      )
-      .map(([environmentId]) => environmentId),
+  const canRefreshLimits = [...presentations].some(
+    ([environmentId, presentation]) =>
+      presentation.connection.phase === "connected" &&
+      presentation.serverConfig !== null &&
+      (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
   );
   const autoRefreshLimits = useEffectEvent(() => {
     void refreshLimits(true);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider limits from the server when the connected environment set changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the initial limits snapshot once the view has a connected environment
   useEffect(() => {
-    if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
-  }, [showingLimits, connectedLimitsEnvironments]);
+    if (!showingLimits) {
+      refreshedLimitsOnEntry.current = false;
+    } else if (canRefreshLimits && !refreshedLimitsOnEntry.current) {
+      refreshedLimitsOnEntry.current = true;
+      autoRefreshLimits();
+    }
+  }, [showingLimits, canRefreshLimits]);
 
   const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
   const hours =

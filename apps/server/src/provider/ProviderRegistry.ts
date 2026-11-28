@@ -139,7 +139,7 @@ export class ProviderRegistry extends Context.Service<
      */
     readonly refreshUsageLimits: (
       instanceId?: ProviderInstanceId,
-      options?: { readonly fresh?: boolean },
+      options?: { readonly fresh?: boolean; readonly includeOnDemandLimits?: boolean },
     ) => Effect.Effect<void>;
 
     readonly getProviderMaintenanceCapabilitiesForInstance: (
@@ -1523,13 +1523,15 @@ export const layer = Layer.effect(
 
     const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (
       instance: ProviderInstance,
+      refresh: ProviderInstance["snapshot"]["refreshUsage"],
       fresh: boolean,
     ) {
-      if (!instance.enabled || !instance.snapshot.refreshUsage) return;
+      if (!instance.enabled || refresh === undefined) return;
       const providerSource = buildSnapshotSource(instance);
-      const result = yield* instance.snapshot
-        .refreshUsage({ fresh })
-        .pipe(Effect.andThen(providerSource.getSnapshot), Effect.exit);
+      const result = yield* refresh({ fresh }).pipe(
+        Effect.andThen(providerSource.getSnapshot),
+        Effect.exit,
+      );
       if (!(yield* isCurrentInstance(instance))) return;
       if (Exit.isFailure(result)) {
         if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
@@ -1550,15 +1552,18 @@ export const layer = Layer.effect(
       Option.none(),
     );
 
-    const runAllUsageLimits = syncLiveSourcesAndContinue.pipe(
-      Effect.andThen(Ref.get(liveSubsRef)),
-      Effect.flatMap((instances) =>
-        Effect.forEach(instances.values(), (instance) => refreshOneUsage(instance, false), {
-          concurrency: "unbounded",
-          discard: true,
-        }),
-      ),
-    );
+    const runUsageLimits = Effect.fn("ProviderRegistry.runUsageLimits")(function* (
+      method: "refreshUsage" | "refreshUsageOnDemand",
+      fresh: boolean,
+    ) {
+      yield* syncLiveSourcesAndContinue;
+      const instances = yield* Ref.get(liveSubsRef);
+      yield* Effect.forEach(
+        instances.values(),
+        (instance) => refreshOneUsage(instance, instance.snapshot[method], fresh),
+        { concurrency: "unbounded", discard: true },
+      );
+    });
 
     // Claim and fork together: an interrupt between them would leave a completion nobody settles.
     const claimUsageLimitsRefresh = Effect.uninterruptibleMask((restore) =>
@@ -1579,7 +1584,7 @@ export const layer = Layer.effect(
       ).pipe(
         Effect.tap((claimed) =>
           claimed.owner
-            ? restore(runAllUsageLimits).pipe(
+            ? restore(runUsageLimits("refreshUsage", false)).pipe(
                 Effect.onExit((exit) =>
                   Ref.set(refreshUsageLimitsInFlightRef, Option.none()).pipe(
                     Effect.andThen(Deferred.done(claimed.completion, exit)),
@@ -1599,25 +1604,30 @@ export const layer = Layer.effect(
 
     const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
       instanceId?: ProviderInstanceId,
-      options?: { readonly fresh?: boolean },
+      options?: { readonly fresh?: boolean; readonly includeOnDemandLimits?: boolean },
     ) {
       const fresh = options?.fresh === true;
-      // A user's refresh does not join an automatic one, which may skip a recent read.
-      if (instanceId === undefined && !fresh) {
-        yield* refreshAllUsageLimits();
+      const includeOnDemandLimits = options?.includeOnDemandLimits === true;
+      if (instanceId === undefined) {
+        // A user's refresh does not join an automatic one, and a widget refresh cannot cover on-demand limits.
+        yield* Effect.all(
+          [
+            fresh ? runUsageLimits("refreshUsage", true) : refreshAllUsageLimits(),
+            includeOnDemandLimits ? runUsageLimits("refreshUsageOnDemand", fresh) : Effect.void,
+          ],
+          { concurrency: "unbounded", discard: true },
+        );
         return;
       }
       yield* syncLiveSourcesAndContinue;
-      const live = yield* Ref.get(liveSubsRef);
-      if (instanceId === undefined) {
-        yield* Effect.forEach(live.values(), (instance) => refreshOneUsage(instance, true), {
-          concurrency: "unbounded",
-          discard: true,
-        });
-        return;
-      }
-      const instance = live.get(instanceId);
-      if (instance) yield* refreshOneUsage(instance, fresh);
+      const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
+      if (!instance) return;
+      const { refreshUsage, refreshUsageOnDemand } = instance.snapshot;
+      yield* refreshOneUsage(
+        instance,
+        includeOnDemandLimits ? (refreshUsageOnDemand ?? refreshUsage) : refreshUsage,
+        fresh,
+      );
     });
 
     return {

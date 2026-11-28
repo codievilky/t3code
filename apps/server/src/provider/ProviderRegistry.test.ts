@@ -1999,7 +1999,7 @@ it.layer(
         const manifest = yield* Ref.make(ModelManifest.BUNDLED_MODEL_MANIFEST);
         const updateEvents = yield* Ref.make<ReadonlyArray<string>>([]);
         const hookFails = yield* Ref.make(false);
-        const makeInstance = (name: string) =>
+        const makeInstance = (name: string, onDemandOnly = false) =>
           Effect.gen(function* () {
             const driver = ProviderDriverKind.make("codex");
             const instanceId = ProviderInstanceId.make(name);
@@ -2021,6 +2021,15 @@ it.layer(
             const probes = yield* Ref.make(0);
             const maintenanceReads = yield* Ref.make<ReadonlyArray<boolean | "afterUpdate">>([]);
             const usageReads = yield* Ref.make<ReadonlyArray<boolean>>([]);
+            const refreshUsage = (options?: { readonly fresh?: boolean }) =>
+              Ref.update(usageReads, (reads) => [...reads, options?.fresh === true]).pipe(
+                Effect.andThen(
+                  Ref.update(snapshotRef, (current) => ({
+                    ...current,
+                    usageLimits: { checkedAt: "2026-06-10T00:05:00.000Z", windows: [] },
+                  })),
+                ),
+              );
             const instance = {
               instanceId,
               driverKind: driver,
@@ -2044,15 +2053,7 @@ it.layer(
                 refresh: Ref.update(probes, (count) => count + 1).pipe(
                   Effect.andThen(Ref.get(snapshotRef)),
                 ),
-                refreshUsage: (options) =>
-                  Ref.update(usageReads, (reads) => [...reads, options?.fresh === true]).pipe(
-                    Effect.andThen(
-                      Ref.update(snapshotRef, (current) => ({
-                        ...current,
-                        usageLimits: { checkedAt: "2026-06-10T00:05:00.000Z", windows: [] },
-                      })),
-                    ),
-                  ),
+                ...(onDemandOnly ? { refreshUsageOnDemand: refreshUsage } : { refreshUsage }),
                 streamChanges: Stream.empty,
                 applyUsageLimits: () => Effect.void,
               },
@@ -2083,7 +2084,7 @@ it.layer(
             return { instance, invalidations, probes, takeMaintenanceReads, takeUsageReads };
           });
         const first = yield* makeInstance("codex_first");
-        const second = yield* makeInstance("codex_second");
+        const second = yield* makeInstance("codex_second", true);
         const instances = [first.instance, second.instance];
         const layerInstanceRegistry = Layer.succeed(
           ProviderInstanceRegistry.ProviderInstanceRegistry,
@@ -2176,10 +2177,27 @@ it.layer(
           assert.strictEqual(refreshedFirst?.usageLimits?.checkedAt, "2026-06-10T00:05:00.000Z");
           // Only a user's refresh lets providers skip their read interval.
           assert.deepStrictEqual(yield* first.takeUsageReads, [false]);
-          yield* registry.refreshUsageLimits(undefined, { fresh: true });
-          yield* registry.refreshUsageLimits(second.instance.instanceId, { fresh: true });
+          const readSecondLimits = registry.getProviders.pipe(
+            Effect.map(
+              (providers) =>
+                providers.find((entry) => entry.instanceId === second.instance.instanceId)
+                  ?.usageLimits,
+            ),
+          );
+          yield* registry.refreshUsageLimits(second.instance.instanceId);
+          assert.isUndefined(yield* readSecondLimits);
+          assert.deepStrictEqual(yield* second.takeUsageReads, []);
+          yield* registry.refreshUsageLimits(undefined, {
+            fresh: true,
+            includeOnDemandLimits: true,
+          });
+          assert.strictEqual((yield* readSecondLimits)?.checkedAt, "2026-06-10T00:05:00.000Z");
+          yield* registry.refreshUsageLimits(second.instance.instanceId, {
+            fresh: true,
+            includeOnDemandLimits: true,
+          });
           assert.deepStrictEqual(yield* first.takeUsageReads, [true]);
-          assert.deepStrictEqual(yield* second.takeUsageReads, [false, true, true]);
+          assert.deepStrictEqual(yield* second.takeUsageReads, [true, true]);
 
           yield* first.takeMaintenanceReads;
           yield* Ref.set(updateEvents, []);
