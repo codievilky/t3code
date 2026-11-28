@@ -99,6 +99,8 @@ Double-click `scripts/update-local-t3.command` in Finder or run it from Terminal
 
 In a fresh checkout, the script copies the public T3 Connect settings from `.env.example` into the ignored `.env` file. It uses existing `.env` and `.env.local` files and checks for the required Connect settings before building.
 
+Local builds reuse a dedicated signing identity stored in `~/Library/Application Support/T3 Code Local Builds/Signing`. Keep this directory when updating or moving the checkout. On the first launch after switching from an ad hoc build, choose **Always Allow** for `t3code Safe Storage` so future builds signed with this identity can use the saved credentials.
+
 To inspect an update or do the rebase by hand, start from a clean checkout.
 
 ```sh

@@ -130,7 +130,7 @@ output="$repo/release/local-updates/$version"
 node scripts/build-desktop-artifact.ts --platform mac --arch "$arch" --target dir \
   --build-version "$version" --output-dir "$output"
 built="$output/mac-$arch/T3 Code (Nightly).app"
-codesign --verify "$built"
+/bin/bash "$repo/scripts/lib/sign-local-t3.sh" "$built" "$support/Signing"
 if [ "$mode" = --build-only ]; then printf '本地构建：%s\n' "$built"; exit 0; fi
 
 cat > "$scratch/quit-t3.swift" <<'SWIFT'
