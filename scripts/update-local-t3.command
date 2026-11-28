@@ -71,9 +71,12 @@ fi
 commit=$(git rev-parse HEAD)
 installed='/Applications/T3 Code (Nightly).app'
 record="$support/installed-source"
+signing_helper="$repo/scripts/lib/sign-local-t3.sh"
+signing_identity=$(/bin/bash "$signing_helper" --identity "$support/apple-signing-identity")
 installed_version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$installed/Contents/Info.plist" 2>/dev/null || true)
 if [ "$mode" = update ] && [ -n "$installed_version" ] && [ -f "$record" ]; then
-  if [ "$(cat "$record")" = "$commit $installed_version" ]; then
+  if [ "$(cat "$record")" = "$commit $installed_version" ] &&
+    /usr/bin/codesign --verify --test-requirement "=certificate leaf = H\"$signing_identity\"" "$installed" 2>/dev/null; then
     printf '当前已安装最新本地构建 %s。\n' "$installed_version"
     exit 0
   fi
@@ -130,7 +133,7 @@ output="$repo/release/local-updates/$version"
 node scripts/build-desktop-artifact.ts --platform mac --arch "$arch" --target dir \
   --build-version "$version" --output-dir "$output"
 built="$output/mac-$arch/T3 Code (Nightly).app"
-/bin/bash "$repo/scripts/lib/sign-local-t3.sh" "$built" "$support/Signing"
+/bin/bash "$signing_helper" "$built" "$signing_identity"
 if [ "$mode" = --build-only ]; then printf '本地构建：%s\n' "$built"; exit 0; fi
 
 cat > "$scratch/quit-t3.swift" <<'SWIFT'

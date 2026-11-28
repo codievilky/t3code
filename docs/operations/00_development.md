@@ -99,7 +99,7 @@ Double-click `scripts/update-local-t3.command` in Finder or run it from Terminal
 
 In a fresh checkout, the script copies the public T3 Connect settings from `.env.example` into the ignored `.env` file. It uses existing `.env` and `.env.local` files and checks for the required Connect settings before building.
 
-Local builds reuse a dedicated signing identity stored in `~/Library/Application Support/T3 Code Local Builds/Signing`. Keep this directory when updating or moving the checkout. On the first launch after switching from an ad hoc build, choose **Always Allow** for `t3code Safe Storage` so future builds signed with this identity can use the saved credentials.
+Local builds use an Apple Development or Developer ID Application identity from the Mac's keychain. A free Xcode Personal Team can issue an Apple Development certificate for local use. To pin an identity, put its SHA-1 from `security find-identity -v -p codesigning` in `~/Library/Application Support/T3 Code Local Builds/apple-signing-identity`. Update the file when renewing the certificate and keep the same Apple Team ID. On the first launch after changing signing teams, choose **Always Allow** for `t3code Safe Storage` so later builds from the same team can reuse that authorization.
 
 To inspect an update or do the rebase by hand, start from a clean checkout.
 
