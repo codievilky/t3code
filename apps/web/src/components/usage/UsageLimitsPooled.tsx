@@ -22,6 +22,7 @@ import {
   type ReactNode,
   type RefObject,
   use,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -269,7 +270,7 @@ function ActiveSegmentPopover({
           member.account.key === payload.account.key &&
           member.window.id === payload.window.id &&
           member.window.kind === payload.window.kind &&
-          Boolean(member.account.redeem) === Boolean(payload.redeem),
+          Boolean(member.account.redeem) === Boolean(payload.account.redeem),
       ),
     ),
   );
@@ -644,6 +645,128 @@ function PoolWindowCard({
   );
 }
 
+function AntigravityWindowRow({
+  account,
+  window,
+  group,
+  color,
+  now,
+}: Pick<SegmentPayload, "account" | "window"> & {
+  readonly group: string;
+  readonly color: string;
+  readonly now: number;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const popover = use(SegmentPopoverContext) ?? undefined;
+  const remaining = remainingPercent(window);
+  const period =
+    window.kind === "session"
+      ? "5h"
+      : window.kind === "weekly"
+        ? gt("Weekly")
+        : window.label.slice(group.length + 3) || window.label;
+  const accountName =
+    account.displayName ?? (account.email ? accountInitials(account.email) : "Antigravity");
+  const summary = gt("{name}: {remaining}% left", {
+    name: `${accountName} · ${group} · ${period}`,
+    remaining,
+  });
+  const reset = formatResetsIn(window, now, m);
+  return (
+    <PopoverTrigger
+      handle={popover}
+      payload={{ account, window, reset: undefined, redeem: null }}
+      openOnHover
+      render={
+        <button
+          type="button"
+          aria-label={reset ? `${summary}, ${reset}` : summary}
+          className="grid min-h-7 w-full grid-cols-[minmax(3.75rem,auto)_minmax(0,1fr)_2.5rem] items-center gap-2 rounded-sm text-start text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      }
+    >
+      <span className="text-muted-foreground">{period}</span>
+      <span aria-hidden className="h-1.5 overflow-hidden rounded-full bg-muted-foreground/20">
+        <span
+          className="block h-full rounded-full"
+          style={{ width: `${remaining}%`, backgroundColor: color }}
+        />
+      </span>
+      <span className="text-end font-medium tabular-nums">{remaining}%</span>
+    </PopoverTrigger>
+  );
+}
+
+function AntigravityAccountLimits({
+  account,
+  color,
+  now,
+}: {
+  readonly account: LimitAccount;
+  readonly color: string;
+  readonly now: number;
+}) {
+  const headingId = useId();
+  const groups = new Map<string, LimitPoolMember["window"][]>();
+  for (const window of account.limits.windows) {
+    // The Antigravity CLI's quota reader prefixes each window label with its model group.
+    const name = window.label.split(" · ", 1)[0] || window.label;
+    const existing = groups.get(name);
+    if (existing) existing.push(window);
+    else groups.set(name, [window]);
+  }
+  const gemini = [...groups].filter(([name]) => /^Gemini\b/i.test(name));
+  const other = [...groups].filter(([name]) => !/^Gemini\b/i.test(name));
+  const twoColumns = gemini.length > 0 && other.length > 0;
+  const columns = twoColumns ? [gemini, other] : [[...gemini, ...other]];
+  const accountColor = normalizeProviderAccentColor(account.accentColor) ?? color;
+  return (
+    <article
+      aria-labelledby={headingId}
+      className="@container/antigravity rounded-lg border border-border/60 p-3.5"
+    >
+      <h3
+        id={headingId}
+        className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-foreground"
+      >
+        <AccountAvatar account={account} />
+        <AccountName account={account} />
+      </h3>
+      <div
+        className={cn(
+          "grid gap-2.5",
+          twoColumns && "@xl/antigravity:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]",
+        )}
+      >
+        {columns.map((column) => (
+          <div key={column[0]?.[0]} className="flex min-w-0 flex-col gap-2.5">
+            {column.map(([name, windows]) => (
+              <section
+                key={name}
+                aria-label={name}
+                className="min-w-0 rounded-md border border-border/60 px-3 py-2"
+              >
+                <h4 className="mb-0.5 text-xs font-semibold text-foreground">{name}</h4>
+                {windows.map((window) => (
+                  <AntigravityWindowRow
+                    key={window.id}
+                    account={account}
+                    window={window}
+                    group={name}
+                    color={accountColor}
+                    now={now}
+                  />
+                ))}
+              </section>
+            ))}
+          </div>
+        ))}
+      </div>
+    </article>
+  );
+}
+
 function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
@@ -661,20 +784,24 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
         />
         {label}
       </h2>
-      {windows.map((window) => {
-        const details =
-          pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
-        return (
-          <PoolWindowCard
-            key={`${window.kind}:${window.id}`}
-            pool={window}
-            color={color}
-            now={now}
-            label={details?.label}
-            description={details?.description}
-          />
-        );
-      })}
+      {pool.driver === "antigravity"
+        ? pool.accounts.map((account) => (
+            <AntigravityAccountLimits key={account.key} account={account} color={color} now={now} />
+          ))
+        : windows.map((window) => {
+            const details =
+              pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+            return (
+              <PoolWindowCard
+                key={`${window.kind}:${window.id}`}
+                pool={window}
+                color={color}
+                now={now}
+                label={details?.label}
+                description={details?.description}
+              />
+            );
+          })}
     </section>
   );
 }
