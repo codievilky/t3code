@@ -6,10 +6,11 @@ case "${1:-}" in
     printf '%s\n' '用法：双击本脚本，或者在终端运行。' \
       '默认：拉取官方 main、变基本地补丁、测试并重新安装 T3 Nightly。' \
       '--check：仅检查官方 main 的更新。' \
+      '--rebuild：重新打包并安装当前提交，不同步官方 main。' \
       '--build-only：测试并打包当前提交，不拉取、不安装。'
     exit 0
     ;;
-  --check|--build-only|'') mode="${1:-update}" ;;
+  --check|--rebuild|--build-only|'') mode="${1:-update}" ;;
   *) printf '未知选项：%s\n' "$1" >&2; exit 2 ;;
 esac
 if [ "$#" -gt 1 ]; then printf '%s\n' '一次只能使用一个选项。' >&2; exit 2; fi
@@ -34,7 +35,7 @@ if [ "$mode" != --check ]; then
   [ "$(git branch --show-current)" = "$branch" ] || fail "请从 $branch 分支运行。"
   [ -z "$(git status --porcelain)" ] || fail '仓库有未提交的改动，请先保存。'
 fi
-if [ "$mode" != --build-only ]; then
+if [ "$mode" = update ] || [ "$mode" = --check ]; then
   git fetch --no-tags origin "refs/heads/main:$upstream"
   printf '官方 main：%s\n' "$(git rev-parse --short "$upstream")"
 fi

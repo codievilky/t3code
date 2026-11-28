@@ -101,6 +101,8 @@ In a fresh checkout, the script copies the public T3 Connect settings from `.env
 
 Local builds use an Apple Development or Developer ID Application identity from the Mac's keychain. A free Xcode Personal Team can issue an Apple Development certificate for local use. To pin an identity, put its SHA-1 from `security find-identity -v -p codesigning` in `~/Library/Application Support/T3 Code Local Builds/apple-signing-identity`. Update the file when renewing the certificate and keep the same Apple Team ID. On the first launch after changing signing teams, choose **Always Allow** for `t3code Safe Storage` so later builds from the same team can reuse that authorization.
 
+To test that authorization across builds on the current commit, run `./scripts/update-local-t3.command --rebuild`. It builds, installs, and relaunches without fetching upstream.
+
 To inspect an update or do the rebase by hand, start from a clean checkout.
 
 ```sh
