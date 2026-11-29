@@ -15,9 +15,10 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, formatResetsIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
+import { RotateCwIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -71,6 +72,10 @@ function quotaPeriodLabel(window: Pick<ServerProviderUsageWindow, "kind" | "labe
 const supportsShortPeriods = (driver: ServerProvider["driver"] | undefined) =>
   driver === "antigravity" || driver === "claudeAgent";
 
+// Antigravity quotas reset every few hours, so the countdown earns a column of its own.
+const showsResetCountdown = (driver: ServerProvider["driver"] | undefined) =>
+  driver === "antigravity";
+
 /** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
 export function ThreadDetailsUsage({
   environmentId,
@@ -86,6 +91,7 @@ export function ThreadDetailsUsage({
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
   const driver = providers.find((provider) => provider.instanceId === providerInstanceId)?.driver;
   const shortPeriods = model !== null && supportsShortPeriods(driver);
+  const showResets = showsResetCountdown(driver);
   if (!resolved && quotas.length === 0) return null;
 
   return (
@@ -95,7 +101,14 @@ export function ThreadDetailsUsage({
       showHeading={false}
       data-thread-details-compact-rows
     >
-      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+      <div
+        className={cn(
+          "grid gap-x-3 text-xs",
+          showResets
+            ? "grid-cols-[auto_minmax(3rem,1fr)_auto_auto]"
+            : "grid-cols-[auto_minmax(3rem,1fr)_auto]",
+        )}
+      >
         {resolved?.kind === "pool" ? (
           resolved.windows.map((window) => (
             <PoolRow
@@ -105,6 +118,7 @@ export function ThreadDetailsUsage({
               shortPeriods={
                 model !== null && supportsShortPeriods(window.members[0]?.account.driver)
               }
+              showReset={showResets}
             />
           ))
         ) : resolved?.limits.needsUsageAccess && providerInstanceId !== null ? (
@@ -116,7 +130,12 @@ export function ThreadDetailsUsage({
         ) : (
           resolved &&
           (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
-            <InstanceRows limits={resolved.limits} now={now} shortPeriods={shortPeriods} />
+            <InstanceRows
+              limits={resolved.limits}
+              now={now}
+              shortPeriods={shortPeriods}
+              showReset={showResets}
+            />
           )
         )}
         {quotas.map(({ key, accountLabel, window }) => (
@@ -131,10 +150,12 @@ function InstanceRows({
   limits,
   now,
   shortPeriods,
+  showReset,
 }: {
   readonly limits: ServerProviderUsageLimits;
   readonly now: number;
   readonly shortPeriods: boolean;
+  readonly showReset: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -153,7 +174,13 @@ function InstanceRows({
     );
   }
   return limits.windows.map((window) => (
-    <LimitRow key={window.id} window={window} now={now} shortPeriods={shortPeriods} />
+    <LimitRow
+      key={window.id}
+      window={window}
+      now={now}
+      shortPeriods={shortPeriods}
+      showReset={showReset}
+    />
   ));
 }
 
@@ -174,11 +201,11 @@ function UsageAccessRow({
   if (provider === undefined) return null;
   return (
     <>
-      <div className="col-span-3 grid h-6 grid-cols-subgrid items-center px-2.5">
+      <div className="col-span-full grid h-6 grid-cols-subgrid items-center px-2.5">
         <span className="text-muted-foreground">
           {gt({ context: "usage limits row label" })`Limits`}
         </span>
-        <span className="col-span-2 text-end">
+        <span className="col-[2/-1] text-end">
           {canAnswer ? (
             <Button size="micro" variant="outline" onClick={() => setOpen(true)}>
               {gt({ context: "allow reading an agent's usage limits" })`Set up`}
@@ -284,11 +311,13 @@ function LimitRow({
   now,
   accountLabel,
   shortPeriods = false,
+  showReset = false,
 }: {
   readonly window: ServerProviderUsageWindow;
   readonly now: number;
   readonly accountLabel?: string;
   readonly shortPeriods?: boolean;
+  readonly showReset?: boolean;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
@@ -308,6 +337,8 @@ function LimitRow({
       ? gt`Resets in ${{ duration: formatDuration(resetsAt - now, m) }} · ${{ time: formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m) }}`
       : null,
   ].filter((detail) => detail !== null);
+  const resetsIn = showReset ? formatResetsIn(window, now, m) : null;
+  const statusCopy = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
   return (
     <UsageRow
       label={shortPeriods ? quotaPeriodLabel(window, gt("Week")) : window.label}
@@ -316,8 +347,9 @@ function LimitRow({
       tone={limitTone(left)}
       tick={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
       value={`${displayed}%`}
-      ariaValue={showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`}
+      ariaValue={resetsIn ? `${statusCopy}, ${resetsIn}` : statusCopy}
       description={details}
+      detail={showReset ? <ResetCountdown ms={resetsAt - now} /> : undefined}
       opensUsage
       tooltip={
         <>
@@ -341,10 +373,12 @@ function PoolRow({
   window,
   now,
   shortPeriods,
+  showReset,
 }: {
   readonly window: LimitPoolWindow;
   readonly now: number;
   readonly shortPeriods: boolean;
+  readonly showReset: boolean;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
@@ -373,6 +407,7 @@ function PoolRow({
       : null,
     sourceLabels.length > 0 ? gt`From ${{ sources: sourceLabels.join(", ") }}` : null,
   ].filter((detail) => detail !== null);
+  const statusCopy = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
   return (
     <UsageRow
       label={shortPeriods ? quotaPeriodLabel(window, gt("Week")) : window.label}
@@ -385,8 +420,13 @@ function PoolRow({
           : usageLimitDisplayPercent(window.paceRemainingPercent, showUsed)
       }
       value={`${displayed}%`}
-      ariaValue={showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`}
+      ariaValue={
+        showReset && reset
+          ? `${statusCopy}, ${gt`Resets in ${{ duration: reset.duration }} · ${{ time: reset.time }}`}`
+          : statusCopy
+      }
       description={details}
+      detail={showReset && next ? <ResetCountdown ms={next.at - now} /> : undefined}
       opensUsage
       tooltip={
         <>
@@ -420,6 +460,7 @@ export function UsageRow({
   value,
   ariaValue = value,
   description = [],
+  detail,
   tooltip,
   muted = false,
   opensUsage = false,
@@ -435,6 +476,8 @@ export function UsageRow({
   readonly ariaValue?: string;
   /** Tooltip details a screen reader announces after the row's name. */
   readonly description?: readonly string[];
+  /** A quiet trailing cell after the value; the grid needs a fourth column for it. */
+  readonly detail?: ReactNode;
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
   readonly opensUsage?: boolean;
@@ -445,7 +488,7 @@ export function UsageRow({
     "aria-label": gt`${{ label: fullLabel }}: ${{ value: ariaValue }}`,
     "aria-describedby": description.length > 0 ? descriptionId : undefined,
     className: cn(
-      "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
+      "col-span-full grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
       opensUsage
         ? "group cursor-pointer active:bg-black/[0.06] dark:active:bg-white/[0.12]"
         : "cursor-default",
@@ -492,7 +535,7 @@ export function UsageRow({
           className={cn(
             // Text-only rows span the bar column so they never widen the shared value column.
             "text-end font-medium whitespace-nowrap tabular-nums",
-            fill === null && "col-span-2",
+            fill === null && "col-[2/-1]",
             tone === "error"
               ? "text-error-foreground"
               : tone === "warning"
@@ -504,6 +547,7 @@ export function UsageRow({
         >
           {value}
         </span>
+        {detail}
         {description.length > 0 ? (
           <span id={descriptionId} hidden>
             {description.join(". ")}
@@ -518,5 +562,17 @@ export function UsageRow({
         </div>
       </TooltipPopup>
     </Tooltip>
+  );
+}
+
+/** Time until a quota resets, beside its percentage. Under a minute it is about to clear. */
+function ResetCountdown({ ms }: { readonly ms: number }) {
+  const m = useMessages();
+  if (!(ms >= 60_000)) return null;
+  return (
+    <span className="flex items-center justify-end gap-1 whitespace-nowrap text-muted-foreground/75 tabular-nums group-hover:text-muted-foreground">
+      <RotateCwIcon aria-hidden className="size-2.5 shrink-0" />
+      {formatDuration(ms, m)}
+    </span>
   );
 }
