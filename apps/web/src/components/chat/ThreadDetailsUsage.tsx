@@ -18,7 +18,6 @@ import {
 import { formatDuration, formatResetsIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
-import { RotateCwIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -31,6 +30,7 @@ import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ResetCountdown } from "../usage/ResetCountdown";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -562,17 +562,5 @@ export function UsageRow({
         </div>
       </TooltipPopup>
     </Tooltip>
-  );
-}
-
-/** Time until a quota resets, beside its percentage. Under a minute it is about to clear. */
-function ResetCountdown({ ms }: { readonly ms: number }) {
-  const m = useMessages();
-  if (!(ms >= 60_000)) return null;
-  return (
-    <span className="flex items-center justify-end gap-1 whitespace-nowrap text-muted-foreground/75 tabular-nums group-hover:text-muted-foreground">
-      <RotateCwIcon aria-hidden className="size-2.5 shrink-0" />
-      {formatDuration(ms, m)}
-    </span>
   );
 }

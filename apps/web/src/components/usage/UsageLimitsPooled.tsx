@@ -40,6 +40,7 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { ResetCountdown } from "./ResetCountdown";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   collectExternalUsageLinks,
@@ -790,7 +791,7 @@ function AntigravityWindowRow({
         <button
           type="button"
           aria-label={reset ? `${summary}, ${reset}` : summary}
-          className="grid min-h-7 w-full grid-cols-[minmax(3.75rem,auto)_minmax(0,1fr)_2.5rem] items-center gap-2 rounded-sm text-start text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="col-span-full grid min-h-7 grid-cols-subgrid items-center rounded-sm text-start text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
     >
@@ -802,6 +803,7 @@ function AntigravityWindowRow({
         />
       </span>
       <span className="text-end font-medium tabular-nums">{remaining}%</span>
+      <ResetCountdown ms={window.resetsAt ? Date.parse(window.resetsAt) - now : Number.NaN} />
     </PopoverTrigger>
   );
 }
@@ -853,9 +855,11 @@ function AntigravityAccountLimits({
               <section
                 key={name}
                 aria-label={name}
-                className="min-w-0 rounded-md border border-border/60 px-3 py-2"
+                className="grid min-w-0 grid-cols-[minmax(3.75rem,auto)_minmax(0,1fr)_2.5rem_auto] gap-x-2 rounded-md border border-border/60 px-3 py-2"
               >
-                <h4 className="mb-0.5 text-xs font-semibold text-foreground">{name}</h4>
+                <h4 className="col-span-full mb-0.5 text-xs font-semibold text-foreground">
+                  {name}
+                </h4>
                 {windows.map((window) => (
                   <AntigravityWindowRow
                     key={window.id}

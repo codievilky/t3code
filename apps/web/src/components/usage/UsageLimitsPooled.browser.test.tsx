@@ -81,6 +81,7 @@ it("groups Antigravity windows by account and gives Gemini the wider column", as
   const other = pro.getByRole("region", { name: "Claude and GPT models" });
   await expect.element(gemini.getByRole("button", { name: /5h: 75% left/ })).toBeVisible();
   await expect.element(gemini.getByRole("button", { name: /Weekly: 20% left/ })).toBeVisible();
+  await expect.element(gemini.getByText("1h 0m", { exact: true })).toBeVisible();
   await expect.element(other.getByRole("button", { name: /5h: 60% left/ })).toBeVisible();
   await expect.element(other.getByRole("button", { name: /Weekly: 50% left/ })).toBeVisible();
   await expect
