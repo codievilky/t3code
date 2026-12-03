@@ -10828,6 +10828,7 @@
   "95937b8d260b6a03": [["timeLeft"], " % des Zeitfensters übrig"],
   "faee49a94a7f52f7": ["Wird in ", ["duration"], " zurückgesetzt · ", ["time"]],
   "97e259062514b692": [["left"], " % übrig"],
+  "c98d609b6b792cae": "Woche",
   "b2623d5adf5b4887": [["label"], ": ", ["left"], " % übrig"],
   "8e3bdf76bd97ef90": "Angemeldete Konten",
   "f6729ad1815600e9": ["+", ["percent"], " % in ", ["duration"], " · ", ["time"]],
@@ -22142,6 +22143,7 @@
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % übrig"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "0-$-Limit",
+  "b3f11f03195b5d6b": "Wöchentlich",
   "809a44f7d19a7a67": "Nutzung verwalten",
   "a00e74aaa421c524": "übrig",
   "79dc57b3b1a40f91": [

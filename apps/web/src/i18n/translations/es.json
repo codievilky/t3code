@@ -10693,6 +10693,7 @@
   "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"],
   "faee49a94a7f52f7": ["Se restablece en ", ["duration"], " · ", ["time"]],
   "97e259062514b692": [["left"], " % restante"],
+  "c98d609b6b792cae": "Semana",
   "b2623d5adf5b4887": [["label"], ": ", ["left"], " % restante"],
   "8e3bdf76bd97ef90": "Cuentas con sesión iniciada",
   "f6729ad1815600e9": ["+", ["percent"], " % en ", ["duration"], " · ", ["time"]],
@@ -22054,6 +22055,7 @@
   "06ec0d8964fa64d8": [["name"], ": queda un ", ["remaining"], "%"],
   "a8a79aa2f38c0d46": "Segmento",
   "6bbf019322d4310a": "Límite de 0 $",
+  "b3f11f03195b5d6b": "Semanal",
   "809a44f7d19a7a67": "Gestionar uso",
   "a00e74aaa421c524": "restante",
   "79dc57b3b1a40f91": [

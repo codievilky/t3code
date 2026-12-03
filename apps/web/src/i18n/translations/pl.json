@@ -11692,6 +11692,7 @@
   "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
   "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
   "97e259062514b692": ["pozostało ", ["left"], "%"],
+  "c98d609b6b792cae": "Tydzień",
   "b2623d5adf5b4887": [["label"], ": pozostało ", ["left"], "%"],
   "8e3bdf76bd97ef90": "Zalogowane konta",
   "f6729ad1815600e9": ["+", ["percent"], "% w ", ["duration"], " · ", ["time"]],
@@ -23703,6 +23704,7 @@
   "06ec0d8964fa64d8": [["name"], ": zostało ", ["remaining"], "%"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "Limit $0",
+  "b3f11f03195b5d6b": "Tygodniowy",
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "a00e74aaa421c524": "zostało",
   "79dc57b3b1a40f91": [

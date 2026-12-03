@@ -773,14 +773,11 @@ function AntigravityWindowRow({
     window.kind === "session"
       ? "5h"
       : window.kind === "weekly"
-        ? gt("Weekly")
+        ? gt`Weekly`
         : window.label.slice(group.length + 3) || window.label;
   const accountName =
     account.displayName ?? (account.email ? accountInitials(account.email) : "Antigravity");
-  const summary = gt("{name}: {remaining}% left", {
-    name: `${accountName} · ${group} · ${period}`,
-    remaining,
-  });
+  const summary = gt`${{ name: `${accountName} · ${group} · ${period}` }}: ${{ remaining }}% left`;
   const reset = formatResetsIn(window, now, m);
   return (
     <PopoverTrigger

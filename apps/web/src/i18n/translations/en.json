@@ -10536,6 +10536,7 @@
   "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
   "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
   "97e259062514b692": [["left"], "% left"],
+  "c98d609b6b792cae": "Week",
   "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
   "8e3bdf76bd97ef90": "Signed-in accounts",
   "f6729ad1815600e9": ["+", ["percent"], "% in ", ["duration"], " · ", ["time"]],
@@ -21782,6 +21783,7 @@
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% left"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "$0 cap",
+  "b3f11f03195b5d6b": "Weekly",
   "809a44f7d19a7a67": "Manage usage",
   "a00e74aaa421c524": "left",
   "79dc57b3b1a40f91": [

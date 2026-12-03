@@ -14,6 +14,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -182,10 +183,13 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     Effect.andThen(initialUpdate),
     Effect.asVoid,
   );
-  // Subscribe before the trigger; yield the returned pull to await the publish.
+  // Subscribe before the trigger; yield the returned effect to await the publish.
   const nextPublish = (predicate: (snapshot: ServerProvider) => boolean) =>
-    Stream.toPull(provider.snapshot.streamChanges.pipe(Stream.filter(predicate))).pipe(
-      Effect.map((pull) => pull.pipe(Effect.map((snapshots) => snapshots[0]))),
+    provider.snapshot.streamChanges.pipe(
+      Stream.filter(predicate),
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+      Effect.map((fiber) => Fiber.join(fiber).pipe(Effect.map(Option.getOrUndefined))),
     );
   return {
     provider,
@@ -787,40 +791,31 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const harness = yield* makeHarness({
           probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
         });
-        const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
+        const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+        expect(yield* Ref.get(reads)).toBe(0);
+        expect(harness.provider.snapshot).not.toHaveProperty("refreshUsage");
+        yield* harness.provider.snapshot.refreshUsageOnDemand?.() ?? Effect.void;
         expect((yield* published)?.usageLimits).toEqual(limits);
-        // A health check inside the refresh interval does not launch agy again.
         yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
         yield* harness.provider.snapshot.refresh;
+        yield* harness.provider.onSessionStarted(started);
         expect(yield* Ref.get(reads)).toBe(1);
-        yield* TestClock.adjust("5 minutes");
-        // The second health check is the one the failed background read triggers.
-        const checks = yield* Ref.make(0);
-        const failedReadApplied = yield* Deferred.make<void>();
-        yield* Ref.set(
-          harness.probe,
-          Ref.updateAndGet(checks, (count) => count + 1).pipe(
-            Effect.tap((count) =>
-              count === 2 ? Deferred.succeed(failedReadApplied, undefined) : Effect.void,
-            ),
-            Effect.as(initializeResult),
-          ),
-        );
+        yield* harness.provider.snapshot.refreshUsageOnDemand?.() ?? Effect.void;
+        expect(yield* Ref.get(reads)).toBe(2);
 
         yield* Ref.set(usage, {
           checkedAt: "2026-10-09T12:01:00.000Z",
           windows: [],
           unavailable: { reason: "probeFailed" },
         });
-        yield* harness.provider.snapshot.refresh;
-        yield* Deferred.await(failedReadApplied);
+        yield* harness.provider.snapshot.refreshUsageOnDemand?.() ?? Effect.void;
+        expect(yield* Ref.get(reads)).toBe(3);
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
-        // Refreshes are serialized: this one waits out the failed read's republish, so only
-        // sign-out itself can clear the published limits below.
-        yield* harness.provider.snapshot.refresh;
         const cleared = yield* harness.nextPublish((snapshot) => !snapshot.usageLimits);
         yield* harness.provider.onSignedOut;
+        yield* harness.provider.snapshot.refreshUsageOnDemand?.() ?? Effect.void;
+        expect(yield* Ref.get(reads)).toBe(3);
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
         // Subscribers see the old account's limits removed too, not only getSnapshot.
         expect((yield* cleared)?.usageLimits).toBeUndefined();
@@ -832,68 +827,100 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const unsupported = yield* harness.nextPublish(
           (snapshot) => snapshot.usageLimits?.unavailable?.reason === "unsupported",
         );
-        yield* harness.provider.snapshot.refresh;
+        const signedIn = yield* harness.nextPublish(
+          (snapshot) => snapshot.auth.status === "authenticated",
+        );
+        yield* harness.provider.onSignedIn;
+        yield* harness.provider.onSessionStarted(started);
+        yield* signedIn;
+        yield* harness.provider.snapshot.refreshUsageOnDemand?.() ?? Effect.void;
         expect((yield* unsupported)?.usageLimits?.windows).toEqual([]);
       }),
   );
 
-  it.effect("only a user's limits refresh starts a quota read inside the interval", () =>
-    Effect.gen(function* () {
-      const limits = (usedPercent: number) =>
-        ({
-          checkedAt: "2026-10-09T12:00:00.000Z",
-          windows: [{ id: "gemini-weekly", kind: "weekly", label: "Gemini · Weekly", usedPercent }],
-        }) satisfies ServerProviderUsageLimits;
-      const reads = yield* Ref.make(0);
-      const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
-        Effect.succeed(limits(99)),
-      );
-      const harness = yield* makeHarness({
-        probeUsage: Ref.update(reads, (count) => count + 1).pipe(
-          Effect.andThen(Ref.get(usage)),
-          Effect.flatten,
-        ),
-      });
-      const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
-      yield* harness.initialize;
-      expect((yield* published)?.usageLimits).toEqual(limits(99));
-      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
-      const refreshUsage = harness.provider.snapshot.refreshUsage!;
-      // A read is forked, so each check yields to let one start.
-      const expectReads = (count: number) =>
-        Effect.yieldNow.pipe(
-          Effect.andThen(Ref.get(reads)),
-          Effect.map((actual) => expect(actual).toBe(count)),
+  it.effect(
+    "concurrent on-demand refreshes share one quota read while health checks stay silent",
+    () =>
+      Effect.gen(function* () {
+        const limits = (usedPercent: number) =>
+          ({
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            windows: [
+              { id: "gemini-weekly", kind: "weekly", label: "Gemini · Weekly", usedPercent },
+            ],
+          }) satisfies ServerProviderUsageLimits;
+        const reads = yield* Ref.make(0);
+        const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
+          Effect.succeed(limits(99)),
         );
+        const harness = yield* makeHarness({
+          probeUsage: Ref.update(reads, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(usage)),
+            Effect.flatten,
+          ),
+        });
+        yield* harness.initialize;
+        expect(yield* Ref.get(reads)).toBe(0);
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        const refreshUsageOnDemand = harness.provider.snapshot.refreshUsageOnDemand!;
+        const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+        yield* refreshUsageOnDemand();
+        expect((yield* published)?.usageLimits).toEqual(limits(99));
+        expect(yield* Ref.get(reads)).toBe(1);
 
-      // Each failed turn over quota asks again. After a completed read, none launches agy.
-      yield* refreshUsage();
-      yield* expectReads(1);
-      yield* refreshUsage();
-      yield* expectReads(1);
+        const readStarted = yield* Deferred.make<void>();
+        const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
+        yield* Ref.set(
+          usage,
+          Deferred.succeed(readStarted, undefined).pipe(Effect.andThen(Deferred.await(readResult))),
+        );
+        const refreshed = yield* harness.nextPublish(
+          (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 100,
+        );
+        // Concurrent user refreshes share one read, and a later one joins it while it runs.
+        const concurrent = yield* Effect.all(
+          [refreshUsageOnDemand({ fresh: true }), refreshUsageOnDemand({ fresh: true })],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(readStarted);
+        const joined = yield* refreshUsageOnDemand({ fresh: true }).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        expect(yield* Ref.get(reads)).toBe(2);
+        yield* Deferred.succeed(readResult, limits(100));
+        yield* Fiber.join(concurrent);
+        yield* Fiber.join(joined);
+        expect((yield* refreshed)?.usageLimits).toEqual(limits(100));
+        // Health checks still never launch agy.
+        yield* harness.provider.snapshot.refresh;
+        expect(yield* Ref.get(reads)).toBe(2);
+      }),
+  );
 
+  it.effect("drops an in-flight quota read on sign-out", () =>
+    Effect.gen(function* () {
       const readStarted = yield* Deferred.make<void>();
       const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
+      const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
+        Effect.succeed({ checkedAt: "2026-10-09T12:00:00.000Z", windows: [] }),
+      );
+      const harness = yield* makeHarness({ probeUsage: Ref.get(usage).pipe(Effect.flatten) });
+      yield* harness.initialize;
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
       yield* Ref.set(
         usage,
         Deferred.succeed(readStarted, undefined).pipe(Effect.andThen(Deferred.await(readResult))),
       );
-      const refreshed = yield* harness.nextPublish(
-        (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 100,
-      );
-      // Concurrent user refreshes share one read, and a later one joins it while it runs.
-      yield* Effect.all([refreshUsage({ fresh: true }), refreshUsage({ fresh: true })], {
-        concurrency: "unbounded",
-      });
+      const refresh = yield* (
+        harness.provider.snapshot.refreshUsageOnDemand?.() ?? Effect.void
+      ).pipe(Effect.forkChild);
       yield* Deferred.await(readStarted);
-      yield* refreshUsage({ fresh: true });
-      yield* expectReads(2);
-      yield* Deferred.succeed(readResult, limits(100));
-      expect((yield* refreshed)?.usageLimits).toEqual(limits(100));
-      // Failed turns and health checks keep the interval after the user's read.
-      yield* refreshUsage();
-      yield* harness.provider.snapshot.refresh;
-      yield* expectReads(2);
+      yield* harness.provider.onSignedOut;
+      yield* Deferred.succeed(readResult, {
+        checkedAt: "2026-10-09T12:01:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 }],
+      });
+      yield* Fiber.await(refresh);
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
     }),
   );
 
@@ -908,8 +935,12 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           Effect.andThen(Deferred.await(readResult)),
         ),
       });
-      const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
       yield* harness.initialize;
+      const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      expect(yield* Ref.get(reads)).toBe(0);
+      const refresh = yield* (
+        harness.provider.snapshot.refreshUsageOnDemand?.() ?? Effect.void
+      ).pipe(Effect.forkChild);
       yield* Deferred.await(readStarted);
       yield* harness.provider.onSessionStarted(started, "/workspace");
       yield* harness.provider.onSessionStarted(started, "/other");
@@ -922,6 +953,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 }],
       } satisfies ServerProviderUsageLimits;
       yield* Deferred.succeed(readResult, limits);
+      yield* Fiber.join(refresh);
       expect((yield* published)?.usageLimits).toEqual(limits);
     }),
   );
@@ -949,20 +981,20 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             Effect.flatten,
           ),
         });
-        const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
+        const refreshUsageOnDemand = harness.provider.snapshot.refreshUsageOnDemand!;
+        const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+        yield* refreshUsageOnDemand();
         expect((yield* published)?.usageLimits).toEqual(limits(10));
 
-        // Past the throttle, a health check starts a read that is still running at revocation.
-        yield* TestClock.adjust("5 minutes");
+        // Start a second on-demand read that is still running when access is revoked.
         const readStarted = yield* Deferred.make<void>();
         const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
         yield* Ref.set(
           usage,
           Deferred.succeed(readStarted, undefined).pipe(Effect.andThen(Deferred.await(readResult))),
         );
-        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
-        yield* harness.provider.snapshot.refresh;
+        const inFlight = yield* refreshUsageOnDemand().pipe(Effect.forkChild);
         yield* Deferred.await(readStarted);
         // The next health check hangs and holds the refresh lock.
         const hungCheck = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
@@ -974,12 +1006,12 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const denied = yield* harness.nextPublish(
           (snapshot) => snapshot.usageLimits?.needsUsageAccess === true,
         );
-        const refreshUsage = harness.provider.snapshot.refreshUsage!;
         // Forked and fresh, as the registry runs it when the permission changes.
-        yield* refreshUsage({ fresh: true }).pipe(Effect.forkChild);
+        yield* refreshUsageOnDemand({ fresh: true }).pipe(Effect.forkChild);
         expect((yield* denied)?.usageLimits?.windows).toEqual([]);
         // Neither the read nor the check from before the revocation can restore limits.
         yield* Deferred.succeed(readResult, limits(20));
+        yield* Fiber.await(inFlight);
         yield* Deferred.succeed(hungCheck, initializeResult);
         expect((yield* Fiber.join(hungRefresh)).usageLimits).toMatchObject({
           windows: [],
@@ -987,24 +1019,69 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         });
         expect(yield* Ref.get(reads)).toBe(2);
         // A user's refresh cannot read while access is denied.
-        yield* refreshUsage({ fresh: true });
+        yield* refreshUsageOnDemand({ fresh: true });
         yield* Effect.yieldNow;
         expect(yield* Ref.get(reads)).toBe(2);
 
-        // Still inside the throttle of the last read, a new grant reads again.
+        // A new grant reads immediately.
         allowed = true;
         yield* Ref.set(usage, Effect.succeed(limits(30)));
         const fresh = yield* harness.nextPublish(
           (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 30,
         );
-        yield* refreshUsage({ fresh: true });
+        yield* refreshUsageOnDemand({ fresh: true });
         expect((yield* fresh)?.usageLimits).toEqual(limits(30));
         expect(yield* Ref.get(reads)).toBe(3);
-        // Automatic refreshes keep the interval again.
-        yield* refreshUsage();
-        yield* Effect.yieldNow;
-        expect(yield* Ref.get(reads)).toBe(3);
       }),
+  );
+
+  it.effect("a quota read for the previous account is dropped after a new sign-in", () =>
+    Effect.gen(function* () {
+      const oldReadStarted = yield* Deferred.make<void>();
+      const newLimits = {
+        checkedAt: "2026-10-09T12:01:00.000Z",
+        windows: [{ id: "3p-weekly", kind: "weekly", label: "Weekly", usedPercent: 40 }],
+      } satisfies ServerProviderUsageLimits;
+      const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
+        Deferred.succeed(oldReadStarted, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      const harness = yield* makeHarness({ probeUsage: Ref.get(usage).pipe(Effect.flatten) });
+      yield* harness.initialize;
+      const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      const refresh = yield* (
+        harness.provider.snapshot.refreshUsageOnDemand?.() ?? Effect.void
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(oldReadStarted);
+      yield* Ref.set(usage, Effect.succeed(newLimits));
+      const signedIn = yield* harness.nextPublish(
+        (snapshot) => snapshot.auth.status === "authenticated",
+      );
+      yield* harness.provider.onSignedIn;
+      yield* Fiber.await(refresh);
+      yield* harness.provider.onSessionStarted(started);
+      yield* signedIn;
+      yield* harness.provider.snapshot.refreshUsageOnDemand?.() ?? Effect.void;
+      expect((yield* published)?.usageLimits).toEqual(newLimits);
+      // Switching again must not republish the previous account's limits, even if the read fails.
+      const failed = {
+        checkedAt: "2026-10-09T12:02:00.000Z",
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      } satisfies ServerProviderUsageLimits;
+      yield* Ref.set(usage, Effect.succeed(failed));
+      const republished = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.unavailable?.reason === "probeFailed",
+      );
+      const signedInAgain = yield* harness.nextPublish(
+        (snapshot) => snapshot.auth.status === "authenticated",
+      );
+      yield* harness.provider.onSignedIn;
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+      yield* harness.provider.onSessionStarted(started);
+      yield* signedInAgain;
+      yield* harness.provider.snapshot.refreshUsageOnDemand?.() ?? Effect.void;
+      expect((yield* republished)?.usageLimits).toEqual(failed);
+    }),
   );
 });
 

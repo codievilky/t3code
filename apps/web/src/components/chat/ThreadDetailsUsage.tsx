@@ -341,7 +341,7 @@ function LimitRow({
   const statusCopy = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
   return (
     <UsageRow
-      label={shortPeriods ? quotaPeriodLabel(window, gt("Week")) : window.label}
+      label={shortPeriods ? quotaPeriodLabel(window, gt`Week`) : window.label}
       fullLabel={window.label}
       fill={displayed}
       tone={limitTone(left)}
@@ -410,7 +410,7 @@ function PoolRow({
   const statusCopy = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
   return (
     <UsageRow
-      label={shortPeriods ? quotaPeriodLabel(window, gt("Week")) : window.label}
+      label={shortPeriods ? quotaPeriodLabel(window, gt`Week`) : window.label}
       fullLabel={window.label}
       fill={displayed}
       tone={limitTone(left)}
