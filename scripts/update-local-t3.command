@@ -6,7 +6,7 @@ case "${1:-}" in
     printf '%s\n' '用法：双击本脚本，或者在终端运行。' \
       '默认：拉取官方 main、变基本地补丁、测试并重新安装 T3 Nightly。' \
       '--check：仅检查官方 main 的更新。' \
-      '--cleanup：仅清理历史构建和备份，保留当前及最新构建和最近一份回退备份。' \
+      '--cleanup：清理打包产物和历史备份，保留最近一份回退备份。' \
       '--rebuild：重新打包并安装当前提交，不同步官方 main。' \
       '--build-only：测试并打包当前提交，不拉取、不安装。'
     exit 0
@@ -86,8 +86,7 @@ def app_version(app):
         pass
     return None
 
-current = app_version(installed)
-if current is None:
+if app_version(installed) is None:
     raise SystemExit('无法确认当前安装版本，未清理历史产物。')
 
 def candidates(root, pattern):
@@ -101,9 +100,7 @@ build_entries = candidates(builds, version_pattern)
 backup_entries = [(entry, match) for entry, match in candidates(
     backups, rf'T3 Code \(Nightly\) - ({version_pattern}) - (\d{{8}}-\d{{6}}(?:-\d{{6}})?)\.app'
 ) if app_version(entry) == match[1]]
-keep = {builds / current}
-if build_entries:
-    keep.add(max(build_entries, key=lambda item: int(item[0].name.rsplit('.', 1)[1]))[0])
+keep = set()
 if backup_entries:
     keep.add(max(backup_entries, key=lambda item: item[1][2])[0])
 running = subprocess.check_output(['/bin/ps', '-axo', 'comm='], text=True).splitlines()
@@ -114,7 +111,7 @@ for entry, _ in build_entries + backup_entries:
     shutil.rmtree(entry)
     removed += 1
     print(f'已清理：{entry}', flush=True)
-print(f'历史产物清理完成：删除 {removed} 项，保留当前及最新构建和最近一份回退备份。', flush=True)
+print(f'历史产物清理完成：删除 {removed} 项，保留安装版和最近一份回退备份。', flush=True)
 CLEANUP_PYTHON
 }
 

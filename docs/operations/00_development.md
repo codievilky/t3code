@@ -95,7 +95,7 @@ git switch --track -c local/antigravity-quota fork/local/antigravity-quota
 
 The owner runs installation and restarts for this local Nightly. Agents use `--check` or `--build-only` and hand the script to the owner.
 
-Double-click `scripts/update-local-t3.command` in Finder or run it from Terminal. It fetches official `main`, rebases the local commits, runs the quota tests, builds the app, and verifies the restarted backend at `/Applications/T3 Code (Nightly).app`. On a conflict it aborts the rebase before replacing the app. After verifying the new backend, it keeps only the most recent rollback app in `~/Library/Application Support/T3 Code Local Builds/Backups`, plus the current and latest build outputs. Run `./scripts/update-local-t3.command --cleanup` to apply the same retention without building or restarting the app.
+Double-click `scripts/update-local-t3.command` in Finder or run it from Terminal. It fetches official `main`, rebases the local commits, runs the quota tests, builds the app, and verifies the restarted backend at `/Applications/T3 Code (Nightly).app`. On a conflict it aborts the rebase before replacing the app. After verifying the new backend, it removes the packaged build outputs and keeps only the most recent rollback app in `~/Library/Application Support/T3 Code Local Builds/Backups`. Run `./scripts/update-local-t3.command --cleanup` to apply the same retention without building or restarting the app.
 
 In a fresh checkout, the script copies the public T3 Connect settings from `.env.example` into the ignored `.env` file. It uses existing `.env` and `.env.local` files and checks for the required Connect settings before building.
 
