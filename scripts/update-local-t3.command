@@ -6,11 +6,12 @@ case "${1:-}" in
     printf '%s\n' '用法：双击本脚本，或者在终端运行。' \
       '默认：拉取官方 main、变基本地补丁、测试并重新安装 T3 Nightly。' \
       '--check：仅检查官方 main 的更新。' \
+      '--cleanup：仅清理历史构建和备份，保留当前及最新构建和最近一份回退备份。' \
       '--rebuild：重新打包并安装当前提交，不同步官方 main。' \
       '--build-only：测试并打包当前提交，不拉取、不安装。'
     exit 0
     ;;
-  --check|--rebuild|--build-only|'') mode="${1:-update}" ;;
+  --check|--cleanup|--rebuild|--build-only|'') mode="${1:-update}" ;;
   *) printf '未知选项：%s\n' "$1" >&2; exit 2 ;;
 esac
 if [ "$#" -gt 1 ]; then printf '%s\n' '一次只能使用一个选项。' >&2; exit 2; fi
@@ -33,7 +34,9 @@ esac
 
 if [ "$mode" != --check ]; then
   [ "$(git branch --show-current)" = "$branch" ] || fail "请从 $branch 分支运行。"
-  [ -z "$(git status --porcelain)" ] || fail '仓库有未提交的改动，请先保存。'
+  if [ "$mode" != --cleanup ]; then
+    [ -z "$(git status --porcelain)" ] || fail '仓库有未提交的改动，请先保存。'
+  fi
 fi
 if [ "$mode" = update ] || [ "$mode" = --check ]; then
   git fetch --no-tags origin "refs/heads/main:$upstream"
@@ -46,6 +49,7 @@ fi
 
 support="$HOME/Library/Application Support/T3 Code Local Builds"
 cache="$HOME/Library/Caches/T3 Code Local Builds"
+installed='/Applications/T3 Code (Nightly).app'
 mkdir -p "$support" "$cache"
 lock="$cache/update.lock"
 mkdir "$lock" || fail '另一个 T3 更新正在运行。'
@@ -60,6 +64,65 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 scratch=$(mktemp -d /private/tmp/t3-local-update.XXXXXX)
 
+prune_old_versions() {
+  /usr/bin/python3 - "$repo/release/local-updates" "$support/Backups" "$installed" <<'CLEANUP_PYTHON'
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+builds, backups, installed = map(Path, sys.argv[1:])
+version_pattern = r'\d+\.\d+\.\d+-nightly\.\d{8}\.\d+'
+
+def app_version(app):
+    try:
+        info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+        version = info.get('CFBundleShortVersionString', '')
+        if info.get('CFBundleIdentifier') == 'com.t3tools.t3code' and re.fullmatch(version_pattern, version):
+            return version
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        pass
+    return None
+
+current = app_version(installed)
+if current is None:
+    raise SystemExit('无法确认当前安装版本，未清理历史产物。')
+
+def candidates(root, pattern):
+    if root.is_symlink():
+        raise SystemExit(f'清理目录是符号链接，已停止：{root}')
+    return [(entry, match) for entry in root.iterdir()
+            if not entry.is_symlink() and entry.is_dir()
+            and (match := re.fullmatch(pattern, entry.name))] if root.exists() else []
+
+build_entries = candidates(builds, version_pattern)
+backup_entries = [(entry, match) for entry, match in candidates(
+    backups, rf'T3 Code \(Nightly\) - ({version_pattern}) - (\d{{8}}-\d{{6}}(?:-\d{{6}})?)\.app'
+) if app_version(entry) == match[1]]
+keep = {builds / current}
+if build_entries:
+    keep.add(max(build_entries, key=lambda item: int(item[0].name.rsplit('.', 1)[1]))[0])
+if backup_entries:
+    keep.add(max(backup_entries, key=lambda item: item[1][2])[0])
+running = subprocess.check_output(['/bin/ps', '-axo', 'comm='], text=True).splitlines()
+removed = 0
+for entry, _ in build_entries + backup_entries:
+    if entry in keep or any(command.startswith(str(entry.resolve()) + '/') for command in running):
+        continue
+    shutil.rmtree(entry)
+    removed += 1
+    print(f'已清理：{entry}', flush=True)
+print(f'历史产物清理完成：删除 {removed} 项，保留当前及最新构建和最近一份回退备份。', flush=True)
+CLEANUP_PYTHON
+}
+
+if [ "$mode" = --cleanup ]; then
+  prune_old_versions
+  exit 0
+fi
+
 if [ "$mode" = update ] && ! git merge-base --is-ancestor "$upstream" HEAD; then
   if ! git rebase --no-autostash "$upstream"; then
     if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; then
@@ -70,7 +133,6 @@ if [ "$mode" = update ] && ! git merge-base --is-ancestor "$upstream" HEAD; then
 fi
 
 commit=$(git rev-parse HEAD)
-installed='/Applications/T3 Code (Nightly).app'
 record="$support/installed-source"
 signing_helper="$repo/scripts/lib/sign-local-t3.sh"
 signing_identity=$(/bin/bash "$signing_helper" --identity "$support/apple-signing-identity")
@@ -79,6 +141,7 @@ if [ "$mode" = update ] && [ -n "$installed_version" ] && [ -f "$record" ]; then
   if [ "$(cat "$record")" = "$commit $installed_version" ] &&
     /usr/bin/codesign --verify --test-requirement "=certificate leaf = H\"$signing_identity\"" "$installed" 2>/dev/null; then
     printf '当前已安装最新本地构建 %s。\n' "$installed_version"
+    prune_old_versions
     exit 0
   fi
 fi
@@ -243,3 +306,4 @@ temporary.write_text(f'{commit} {version}\n')
 temporary.replace(record)
 print(f'T3 已更新并启动：{version}', flush=True)
 PYTHON
+prune_old_versions
