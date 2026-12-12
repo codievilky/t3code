@@ -13,6 +13,7 @@ import "~/index.css";
 import { fakeTimers, render } from "../../../test/render";
 import { ThreadDetailsUsage } from "./ThreadDetailsUsage";
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- browser unit test isolates environment scope without a live host connection
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: (id, scope) => id === "thread-details" && scope === AuthProvidersManageScope,

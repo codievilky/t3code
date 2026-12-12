@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   setConnected: (_registry: AtomRegistry.AtomRegistry, _ids: readonly EnvironmentId[]) => {},
 }));
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- browser unit test isolates presentation state without a live host connection
 vi.mock(import("../../state/presentation"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
@@ -28,6 +29,7 @@ vi.mock(import("../../state/presentation"), async (original) => {
   };
 });
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- browser unit test isolates usage query state without a live host connection
 vi.mock(import("../../state/usage"), async () => {
   const { USAGE_CONTRACT_VERSION } = await import("@t3tools/contracts");
   const { mergeUsage } = await import("@t3tools/shared/usageMerge");
@@ -44,6 +46,7 @@ vi.mock(import("../../state/usage"), async () => {
   } as never;
 });
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- browser unit test captures refresh command calls without a live host connection
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => state.refresh) as never,
