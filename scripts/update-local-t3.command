@@ -4,14 +4,15 @@ set -euo pipefail
 case "${1:-}" in
   --help|-h)
     printf '%s\n' '用法：双击本脚本，或者在终端运行。' \
-      '默认：拉取官方 main、变基本地补丁、测试并重新安装 T3 Nightly。' \
+      '默认：测试并安装当前提交，不拉取官方更新。' \
+      '--sync：仅拉取并合并官方 main，保留本地补丁，不构建、不安装。' \
       '--check：仅检查官方 main 的更新。' \
       '--cleanup：清理打包产物和历史备份，保留最近一份回退备份。' \
       '--rebuild：重新打包并安装当前提交，不同步官方 main。' \
       '--build-only：测试并打包当前提交，不拉取、不安装。'
     exit 0
     ;;
-  --check|--cleanup|--rebuild|--build-only|'') mode="${1:-update}" ;;
+  --sync|--check|--cleanup|--rebuild|--build-only|'') mode="${1:-install}" ;;
   *) printf '未知选项：%s\n' "$1" >&2; exit 2 ;;
 esac
 if [ "$#" -gt 1 ]; then printf '%s\n' '一次只能使用一个选项。' >&2; exit 2; fi
@@ -36,14 +37,20 @@ if [ "$mode" != --check ]; then
   [ "$(git branch --show-current)" = "$branch" ] || fail "请从 $branch 分支运行。"
   if [ "$mode" != --cleanup ]; then
     [ -z "$(git status --porcelain)" ] || fail '仓库有未提交的改动，请先保存。'
+    [ ! -f "$(git rev-parse --git-path MERGE_HEAD)" ] || fail 'Git 合并尚未完成，请先处理。'
   fi
 fi
-if [ "$mode" = update ] || [ "$mode" = --check ]; then
+
+fetch_upstream() {
   git fetch --no-tags origin "refs/heads/main:$upstream"
-  printf '官方 main：%s\n' "$(git rev-parse --short "$upstream")"
-fi
+  upstream_commit=$(git rev-parse "$upstream^{commit}")
+  upstream_short=$(git rev-parse --short "$upstream_commit")
+  printf '官方 main：%s\n' "$upstream_short"
+}
+
 if [ "$mode" = --check ]; then
-  printf '待同步的官方提交：%s\n' "$(git rev-list --count "$branch..$upstream")"
+  fetch_upstream
+  printf '待同步的官方提交：%s\n' "$(git rev-list --count "$branch..$upstream_commit")"
   exit 0
 fi
 
@@ -120,21 +127,28 @@ if [ "$mode" = --cleanup ]; then
   exit 0
 fi
 
-if [ "$mode" = update ] && ! git merge-base --is-ancestor "$upstream" HEAD; then
-  if ! git rebase --no-autostash "$upstream"; then
-    if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; then
-      git rebase --abort
+if [ "$mode" = --sync ]; then
+  fetch_upstream
+  if ! git merge-base --is-ancestor "$upstream_commit" HEAD; then
+    if ! git merge --no-edit --no-autostash -m "chore: merge upstream main ($upstream_short)" "$upstream_commit"; then
+      if [ -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then
+        git merge --abort
+      fi
+      fail '官方更新和本地补丁存在冲突，原分支及已安装 App 保持原样。请交给 Agent 解决后再安装。'
     fi
-    fail '官方更新和本地补丁存在冲突，原分支及已安装 App 保持原样。'
   fi
+  printf '已同步官方 main %s，保留本地补丁；尚未构建或安装。\n' "$upstream_short"
+  printf '%s\n' '检查通过后直接运行本脚本安装；默认安装不会再次拉取官方更新。'
+  exit 0
 fi
 
 commit=$(git rev-parse HEAD)
+printf '构建当前提交：%s（不拉取官方更新）。\n' "$(git rev-parse --short "$commit")"
 record="$support/installed-source"
 signing_helper="$repo/scripts/lib/sign-local-t3.sh"
 signing_identity=$(/bin/bash "$signing_helper" --identity "$support/apple-signing-identity")
 installed_version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$installed/Contents/Info.plist" 2>/dev/null || true)
-if [ "$mode" = update ] && [ -n "$installed_version" ] && [ -f "$record" ]; then
+if [ "$mode" = install ] && [ -n "$installed_version" ] && [ -f "$record" ]; then
   if [ "$(cat "$record")" = "$commit $installed_version" ] &&
     /usr/bin/codesign --verify --test-requirement "=certificate leaf = H\"$signing_identity\"" "$installed" 2>/dev/null; then
     printf '当前已安装最新本地构建 %s。\n' "$installed_version"

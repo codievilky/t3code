@@ -95,25 +95,26 @@ git switch --track -c local/antigravity-quota fork/local/antigravity-quota
 
 The owner runs installation and restarts for this local Nightly. Agents use `--check` or `--build-only` and hand the script to the owner.
 
-Double-click `scripts/update-local-t3.command` in Finder or run it from Terminal. It fetches official `main`, rebases the local commits, runs the quota tests, builds the app, and verifies the restarted backend at `/Applications/T3 Code (Nightly).app`. On a conflict it aborts the rebase before replacing the app. After verifying the new backend, it removes the packaged build outputs and keeps only the most recent rollback app in `~/Library/Application Support/T3 Code Local Builds/Backups`. Run `./scripts/update-local-t3.command --cleanup` to apply the same retention without building or restarting the app.
+Double-click `scripts/update-local-t3.command` in Finder or run it from Terminal to install the current commit. It runs the quota tests, builds the app, and verifies the restarted backend at `/Applications/T3 Code (Nightly).app`. It does not fetch or change the branch, so installation uses the code you reviewed even if official `main` has advanced. After verifying the new backend, it removes the packaged build outputs and keeps only the most recent rollback app in `~/Library/Application Support/T3 Code Local Builds/Backups`. Run `./scripts/update-local-t3.command --cleanup` to apply the same retention without building or restarting the app.
+
+Official updates are a separate step: `./scripts/update-local-t3.command --sync` fetches `main` once and merges that exact commit, preserving the local commits without replaying them. It does not build or install. On a conflict it aborts the merge and leaves the original branch and installed app unchanged. Have an agent resolve the conflict and verify the result before installation; installing never fetches again.
 
 In a fresh checkout, the script copies the public T3 Connect settings from `.env.example` into the ignored `.env` file. It uses existing `.env` and `.env.local` files and checks for the required Connect settings before building.
 
 Local builds use an Apple Development or Developer ID Application identity from the Mac's keychain. A free Xcode Personal Team can issue an Apple Development certificate for local use. To pin an identity, put its SHA-1 from `security find-identity -v -p codesigning` in `~/Library/Application Support/T3 Code Local Builds/apple-signing-identity`. Update the file when renewing the certificate and keep the same Apple Team ID. On the first launch after changing signing teams, choose **Always Allow** for `t3code Safe Storage` so later builds from the same team can reuse that authorization.
 
-To test that authorization across builds on the current commit, run `./scripts/update-local-t3.command --rebuild`. It builds, installs, and relaunches without fetching upstream.
+To test that authorization across builds on the current commit, run `./scripts/update-local-t3.command --rebuild`. It forces a build, install, and relaunch even when that commit is already installed. Like the default mode, it does not fetch upstream.
 
-To inspect an update or do the rebase by hand, start from a clean checkout.
+To inspect and verify an update, start from a clean checkout.
 
 ```sh
 ./scripts/update-local-t3.command --check
-git switch local/antigravity-quota
-git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
-git rebase origin/main
+./scripts/update-local-t3.command --sync
+vp run check:changed
 ./scripts/update-local-t3.command --build-only
 ```
 
-After reviewing the rebased changes, run `./scripts/update-local-t3.command` to install and relaunch the system app. Open **Usage → Limits** to check that the Antigravity account cards load. To publish updated commits, push `local/antigravity-quota` to `fork`. If the rebase rewrote a published history, review the fork's current head before updating that branch with `--force-with-lease`.
+After reviewing the merged changes, run `./scripts/update-local-t3.command` to install and relaunch the system app. Open **Usage → Limits** to check that the Antigravity account cards load. To publish updated commits, push `local/antigravity-quota` to `fork`. New syncs preserve history; if an earlier rebase rewrote published history, review the fork's current head before updating that branch with `--force-with-lease`.
 
 ### Linux AppImage prerequisites
 
