@@ -75,9 +75,19 @@ it("shows the selected model's compact limits and an entry point when usage need
       />
     </div>
   );
+  localStorage.removeItem(
+    `t3code:thread-details:collapsed-limits:${JSON.stringify(["thread-details", "antigravity"])}`,
+  );
   await using screen = await render(sidebar("gemini-4-hydrogen"));
+  await screen.getByRole("button", { name: /Antigravity/ }).click();
   await expect.element(screen.getByText("5h", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Week", { exact: true })).toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole("link", { name: "Gemini Models · Weekly Limit Remaining: 20% left" })
+        .getByText("Week", { exact: true }),
+    )
+    .toBeVisible();
   await expect
     .element(
       screen.getByRole("link", { name: "Gemini Models · Five Hour Limit Remaining: 75% left" }),
@@ -89,7 +99,13 @@ it("shows the selected model's compact limits and an entry point when usage need
 
   await screen.rerender(sidebar("claude-opus-4-6-thinking"));
   await expect.element(screen.getByText("5h", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Week", { exact: true })).toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole("link", { name: "Claude and GPT models · Weekly Limit Remaining: 50% left" })
+        .getByText("Week", { exact: true }),
+    )
+    .toBeVisible();
   await expect
     .element(
       screen.getByRole("link", {
@@ -146,6 +162,10 @@ it("shows how long until each Antigravity quota resets", async () => {
       ],
     },
   };
+  localStorage.setItem(
+    `t3code:thread-details:collapsed-limits:${JSON.stringify(["thread-details", "antigravity"])}`,
+    JSON.stringify({ [JSON.stringify(["antigravity", null])]: false }),
+  );
   await using screen = await render(
     <div className="w-60">
       <ThreadDetailsUsage
@@ -161,8 +181,8 @@ it("shows how long until each Antigravity quota resets", async () => {
   const visibleText = (element: Element) =>
     element instanceof HTMLElement ? element.innerText.replace(/\n+/g, " ") : "";
   const fiveHour = screen.getByRole("link", { name: /Five Hour Limit Remaining/ }).element();
-  expect(fiveHour.getAttribute("aria-label")).toBe(
-    "Gemini Models · Five Hour Limit Remaining: 75% left, resets in 3h 30m",
+  expect(fiveHour.getAttribute("aria-label")).toMatch(
+    /^Gemini Models · Five Hour Limit Remaining: 75% left\. .*Resets in 3h 30m/,
   );
   expect(visibleText(fiveHour)).toBe("5h 75% 3h 30m");
   const weekly = screen.getByRole("link", { name: /Weekly Limit Remaining/ }).element();
