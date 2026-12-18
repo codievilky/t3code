@@ -9,6 +9,7 @@ import {
   type ServerProvider,
   type ServerProviderUpdateState,
 } from "@t3tools/contracts";
+import type { ProviderDriverError } from "./Errors.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -32,6 +33,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
@@ -142,7 +144,7 @@ export class ProviderRegistry extends Context.Service<
      */
     readonly refreshUsageLimits: (
       instanceId?: ProviderInstanceId,
-      options?: { readonly fresh?: boolean; readonly includeOnDemandLimits?: boolean },
+      options?: { readonly fresh?: boolean },
     ) => Effect.Effect<void>;
 
     readonly getProviderMaintenanceCapabilitiesForInstance: (
@@ -225,14 +227,19 @@ export function upsertProviderWorkspaceSnapshot(
   provider: ServerProvider,
   cwd: string,
   scopedSnapshot: ProviderWorkspaceSnapshot,
+  fallbackCwd?: string,
 ): ServerProvider {
-  const previousSnapshot = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+  // A scan of another directory has nothing a pending scan of this one may keep.
+  const previousSnapshot = provider.workspaceSnapshots?.find(
+    (snapshot) => snapshot.cwd === cwd && snapshot.fallbackCwd === fallbackCwd,
+  );
   const optionDescriptors = scopedSnapshot.optionDescriptors ?? previousSnapshot?.optionDescriptors;
   const models = scopedSnapshot.workspaceModelsPending
     ? previousSnapshot?.models
     : scopedSnapshot.workspaceModels;
   const workspaceSnapshot = {
     cwd,
+    ...(fallbackCwd === undefined ? {} : { fallbackCwd }),
     checkedAt: scopedSnapshot.checkedAt,
     slashCommands: scopedSnapshot.slashCommandsPending
       ? (previousSnapshot?.slashCommands ?? scopedSnapshot.slashCommands)
@@ -481,7 +488,11 @@ export const mergeProviderSnapshot = (
 const haveProvidersChanged = (
   previousProviders: ReadonlyArray<ServerProvider>,
   nextProviders: ReadonlyArray<ServerProvider>,
-): boolean => !Equal.equals(previousProviders, nextProviders);
+): boolean =>
+  !Equal.equals(previousProviders, nextProviders) ||
+  nextProviders.some(
+    (provider, index) => usageProbeTime(provider) !== usageProbeTime(previousProviders[index]!),
+  );
 
 const correlateSnapshotWithSource = (
   source: ProviderSnapshotSource,
@@ -1201,8 +1212,14 @@ export const layer = Layer.effect(
         // Subscribe before reading so a probe completing mid-sync is observed by at least one path.
         for (const [, instance] of newlyAdded) {
           const source = buildSnapshotSource(instance);
+          // A replaced instance stays open while its sessions drain; its snapshots are stale.
           yield* Stream.runForEach(source.streamChanges, (provider) =>
-            correlateSnapshotWithSource(source, provider).pipe(Effect.flatMap(syncProvider)),
+            Effect.gen(function* () {
+              if (!(yield* isCurrentInstance(instance))) return;
+              yield* correlateSnapshotWithSource(source, provider).pipe(
+                Effect.flatMap(syncProvider),
+              );
+            }),
           ).pipe(Effect.forkScoped);
           if (instance.workspaceRescans) {
             yield* Stream.runForEach(instance.workspaceRescans, (cwd) =>
@@ -1341,16 +1358,25 @@ export const layer = Layer.effect(
         Effect.map(([, nextProviders]) => nextProviders),
       );
 
-    const refreshWorkspaceSnapshot = Effect.fn("refreshWorkspaceSnapshot")(function* (input: {
+    interface WorkspaceSnapshotRefresh {
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
       readonly scanCwd?: string;
       readonly fresh?: boolean;
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
-    }) {
+    }
+    const scanWorkspaceSnapshot = (
+      input: WorkspaceSnapshotRefresh,
+    ): Effect.Effect<ReadonlyArray<ServerProvider>, ProviderDriverError> =>
+      refreshWorkspaceSnapshot(input);
+    const refreshWorkspaceSnapshot = Effect.fn("refreshWorkspaceSnapshot")(function* (
+      input: WorkspaceSnapshotRefresh,
+    ) {
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
+      const scanCwd = input.scanCwd ?? input.cwd;
+      const fallbackCwd = scanCwd === input.cwd ? undefined : scanCwd;
       // What clients saw before the awaited scan, which may already have published the change.
       const heldBeforeWait = input.rescan
         ? workspaceSnapshotOf(
@@ -1384,6 +1410,8 @@ export const layer = Layer.effect(
         (!input.fresh &&
           !input.rescan &&
           scannedFrom &&
+          // A folder that is back is scanned at once; its fallback's TTL does not hold it off.
+          (scannedFrom.fallbackCwd === undefined || scannedFrom.fallbackCwd === fallbackCwd) &&
           !isProviderWorkspaceSnapshotPending(scannedFrom) &&
           isProviderWorkspaceSnapshotCurrent(scannedFrom, DateTime.toEpochMillis(now)))
       ) {
@@ -1412,7 +1440,7 @@ export const layer = Layer.effect(
           )
         : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(input.scanCwd ?? input.cwd), (scanBase, scopedSnapshot) => ({
+        Effect.zipWith(snapshotForCwd(scanCwd), (scanBase, scopedSnapshot) => ({
           scanBase,
           scopedSnapshot,
         })),
@@ -1433,13 +1461,18 @@ export const layer = Layer.effect(
                   ) {
                     return candidate;
                   }
-                  const scanned = upsertProviderWorkspaceSnapshot(candidate, input.cwd, {
-                    ...scopedSnapshot,
-                    checkedAt: scannedAt,
-                    // Without driver command discovery, retain previous commands after failed health checks and retry.
-                    slashCommandsPending:
-                      scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
-                  });
+                  const scanned = upsertProviderWorkspaceSnapshot(
+                    candidate,
+                    input.cwd,
+                    {
+                      ...scopedSnapshot,
+                      checkedAt: scannedAt,
+                      // Without driver command discovery, retain previous commands after failed health checks and retry.
+                      slashCommandsPending:
+                        scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
+                    },
+                    fallbackCwd,
+                  );
                   // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
                   const rescanned = workspaceSnapshotOf(scanned);
                   const held = heldBeforeWait ?? scanBase;
@@ -1490,7 +1523,16 @@ export const layer = Layer.effect(
       );
       // Wait for the running scan: on-demand clients get its result only in this reply.
       if ("inFlight" in claim) {
-        return yield* Deferred.await(claim.inFlight).pipe(Effect.andThen(Ref.get(providersRef)));
+        const joined = yield* Deferred.await(claim.inFlight).pipe(
+          Effect.andThen(Ref.get(providersRef)),
+        );
+        const joinedFrom = workspaceSnapshotOf(
+          joined.find((candidate) => candidate.instanceId === input.instanceId),
+        )?.fallbackCwd;
+        // The joined scan read another directory in this cwd's place; this request scans its own.
+        return joinedFrom !== undefined && joinedFrom !== fallbackCwd
+          ? yield* scanWorkspaceSnapshot(input)
+          : joined;
       }
       return yield* Fiber.join(claim.scan);
     });
@@ -1585,15 +1627,13 @@ export const layer = Layer.effect(
 
     const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (
       instance: ProviderInstance,
-      refresh: ProviderInstance["snapshot"]["refreshUsage"],
       fresh: boolean,
     ) {
-      if (!instance.enabled || refresh === undefined) return;
+      if (!instance.enabled || !instance.snapshot.refreshUsage) return;
       const providerSource = buildSnapshotSource(instance);
-      const result = yield* refresh({ fresh }).pipe(
-        Effect.andThen(providerSource.getSnapshot),
-        Effect.exit,
-      );
+      const result = yield* instance.snapshot
+        .refreshUsage({ fresh })
+        .pipe(Effect.andThen(providerSource.getSnapshot), Effect.exit);
       if (!(yield* isCurrentInstance(instance))) return;
       if (Exit.isFailure(result)) {
         if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
@@ -1614,18 +1654,15 @@ export const layer = Layer.effect(
       Option.none(),
     );
 
-    const runUsageLimits = Effect.fn("ProviderRegistry.runUsageLimits")(function* (
-      method: "refreshUsage" | "refreshUsageOnDemand",
-      fresh: boolean,
-    ) {
-      yield* syncLiveSourcesAndContinue;
-      const instances = yield* Ref.get(liveSubsRef);
-      yield* Effect.forEach(
-        instances.values(),
-        (instance) => refreshOneUsage(instance, instance.snapshot[method], fresh),
-        { concurrency: "unbounded", discard: true },
-      );
-    });
+    const runAllUsageLimits = syncLiveSourcesAndContinue.pipe(
+      Effect.andThen(Ref.get(liveSubsRef)),
+      Effect.flatMap((instances) =>
+        Effect.forEach(instances.values(), (instance) => refreshOneUsage(instance, false), {
+          concurrency: "unbounded",
+          discard: true,
+        }),
+      ),
+    );
 
     // Claim and fork together: an interrupt between them would leave a completion nobody settles.
     const claimUsageLimitsRefresh = Effect.uninterruptibleMask((restore) =>
@@ -1646,7 +1683,7 @@ export const layer = Layer.effect(
       ).pipe(
         Effect.tap((claimed) =>
           claimed.owner
-            ? restore(runUsageLimits("refreshUsage", false)).pipe(
+            ? restore(runAllUsageLimits).pipe(
                 Effect.onExit((exit) =>
                   Ref.set(refreshUsageLimitsInFlightRef, Option.none()).pipe(
                     Effect.andThen(Deferred.done(claimed.completion, exit)),
@@ -1666,30 +1703,25 @@ export const layer = Layer.effect(
 
     const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
       instanceId?: ProviderInstanceId,
-      options?: { readonly fresh?: boolean; readonly includeOnDemandLimits?: boolean },
+      options?: { readonly fresh?: boolean },
     ) {
       const fresh = options?.fresh === true;
-      const includeOnDemandLimits = options?.includeOnDemandLimits === true;
-      if (instanceId === undefined) {
-        // A user's refresh does not join an automatic one, and a widget refresh cannot cover on-demand limits.
-        yield* Effect.all(
-          [
-            fresh ? runUsageLimits("refreshUsage", true) : refreshAllUsageLimits(),
-            includeOnDemandLimits ? runUsageLimits("refreshUsageOnDemand", fresh) : Effect.void,
-          ],
-          { concurrency: "unbounded", discard: true },
-        );
+      // A user's refresh does not join an automatic one, which may skip a recent read.
+      if (instanceId === undefined && !fresh) {
+        yield* refreshAllUsageLimits();
         return;
       }
       yield* syncLiveSourcesAndContinue;
-      const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
-      if (!instance) return;
-      const { refreshUsage, refreshUsageOnDemand } = instance.snapshot;
-      yield* refreshOneUsage(
-        instance,
-        includeOnDemandLimits ? (refreshUsageOnDemand ?? refreshUsage) : refreshUsage,
-        fresh,
-      );
+      const live = yield* Ref.get(liveSubsRef);
+      if (instanceId === undefined) {
+        yield* Effect.forEach(live.values(), (instance) => refreshOneUsage(instance, true), {
+          concurrency: "unbounded",
+          discard: true,
+        });
+        return;
+      }
+      const instance = live.get(instanceId);
+      if (instance) yield* refreshOneUsage(instance, fresh);
     });
 
     return {

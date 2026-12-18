@@ -1,7 +1,7 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   AuthProvidersManageScope,
@@ -22,15 +22,8 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import {
-  type ReactNode,
-  use,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, use, useContext, useRef, useState } from "react";
+import { Atom } from "effect/reactivity";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
@@ -44,7 +37,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useNowMinuteMs } from "../../lib/clock";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
-import { limitsRefreshFailuresAtom, refreshEnvironmentLimits } from "./usageLimitsRefresh";
+import {
+  limitsAutoRefreshSetAtom,
+  limitsRefreshFailuresAtom,
+  refreshEnvironmentLimits,
+} from "./usageLimitsRefresh";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -338,6 +335,8 @@ export function ResetCredits(props: {
   );
 }
 
+const IDLE_ATOM = Atom.make(undefined);
+
 export function useRefreshLimits(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   active = false,
@@ -352,7 +351,6 @@ export function useRefreshLimits(
   const now = useNowMinuteMs(tabActive);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
-  const refreshedLimitsOnEntry = useRef(false);
   const selected = [...presentations].filter(
     ([environmentId]) =>
       selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId),
@@ -360,22 +358,10 @@ export function useRefreshLimits(
   const connectedIds = selected
     .filter(([, presentation]) => presentation.connection.phase === "connected")
     .map(([environmentId]) => environmentId);
-  const isVisible = active && tabActive;
-  const canRefreshLimits = connectedIds.length > 0;
-  const refreshOnEntry = useEffectEvent(() => {
-    for (const environmentId of connectedIds) {
-      void refreshEnvironmentLimits(registry, environmentId, { automatic: true });
-    }
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the initial limits snapshot once the focused view has a connected environment
-  useEffect(() => {
-    if (!isVisible) {
-      refreshedLimitsOnEntry.current = false;
-    } else if (canRefreshLimits && !refreshedLimitsOnEntry.current) {
-      refreshedLimitsOnEntry.current = true;
-      refreshOnEntry();
-    }
-  }, [isVisible, canRefreshLimits]);
+  const connectedKey = environmentIdsKey(connectedIds);
+  useAtomMount(
+    active && tabActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
+  );
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );

@@ -1413,8 +1413,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         signedIn: true,
         usageVersion: "1.5.22",
       });
-      yield* h.instance.snapshot.refresh;
-      yield* h.instance.snapshot.refreshUsageOnDemand!();
       const snapshot = yield* usageLimitsMatching(h);
       expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
       expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
@@ -1450,9 +1448,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         h.launches
           .filter((launch) => launch.args.includes("usage"))
           .map((launch) => launch.args.slice(-2));
-      yield* h.instance.snapshot.refresh;
-      expect(usageArgs()).toEqual([]);
-      yield* h.instance.snapshot.refreshUsageOnDemand!();
       const before = yield* usageLimitsMatching(h);
       expect(before.usageLimits?.windows.map((window) => window.id)).toEqual(["gemini-weekly"]);
       expect(before.auth.email).toBe("person@example.com");
@@ -1461,8 +1456,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       allowed = false;
       // A failed health check cannot publish limits, so it must not be what clears them.
       h.controls.failResolution = true;
-      // What the registry runs when the permission changes.
-      yield* h.instance.snapshot.refreshUsageOnDemand!({ fresh: true });
+      // What the registry runs when the permission changes; the clock stays inside the throttle.
+      yield* h.instance.snapshot.refreshUsage!({ fresh: true });
       const after = yield* usageLimitsMatching(h, (limits) => limits.needsUsageAccess === true);
       expect(after.usageLimits?.windows).toEqual([]);
       expect(after.auth.email).toBeUndefined();

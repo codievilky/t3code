@@ -92,9 +92,9 @@ vp run dist:desktop:win
 
 Run `vp run dist:desktop:artifact --help` for `--arch`, `--signed`, and `--keep-stage`.
 
-### Update the local Antigravity Nightly on macOS
+### Update the local Nightly on macOS
 
-The `local/antigravity-quota` branch carries the local Antigravity changes. It tracks the copy on `fork`, while `origin/main` supplies the official code. In a fresh checkout of the personal fork, set up the remotes and branch as follows.
+The `local/antigravity-quota` branch keeps its historical name and carries only the local Nightly build and signing helpers. Antigravity usage and limits use the official implementation. The branch tracks the copy on `fork`, while `origin/main` supplies the official code. In a fresh checkout of the personal fork, set up the remotes and branch as follows.
 
 ```sh
 git clone git@github.com:codievilky/t3code.git
@@ -125,7 +125,7 @@ vp run check:changed
 ./scripts/update-local-t3.command --build-only
 ```
 
-After reviewing the merged changes, run `./scripts/update-local-t3.command` to install and relaunch the system app. Open **Usage → Limits** to check that the Antigravity account cards load. To publish updated commits, push `local/antigravity-quota` to `fork`. New syncs preserve history; if an earlier rebase rewrote published history, review the fork's current head before updating that branch with `--force-with-lease`.
+After reviewing the merged changes, run `./scripts/update-local-t3.command` to install and relaunch the system app. Open **Usage → Limits** to check that the official Antigravity limits load. To publish updated commits, push `local/antigravity-quota` to `fork`. New syncs preserve history; if an earlier rebase rewrote published history, review the fork's current head before updating that branch with `--force-with-lease`.
 
 ### Linux AppImage prerequisites
 

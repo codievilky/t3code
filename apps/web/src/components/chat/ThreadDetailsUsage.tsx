@@ -36,7 +36,6 @@ import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { ResetCountdown } from "../usage/ResetCountdown";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
@@ -81,22 +80,10 @@ function limitTone(left: number, ahead: boolean): UsageTone {
   return null;
 }
 
-function quotaPeriodLabel(window: Pick<ServerProviderUsageWindow, "kind" | "label">, week: string) {
-  if (window.kind === "session") return "5h";
-  if (window.kind === "weekly") return week;
-  return window.label;
-}
-
-const supportsShortPeriods = (driver: ServerProvider["driver"] | undefined) =>
-  driver === "antigravity" || driver === "claudeAgent";
-
-// Antigravity quotas reset every few hours, so the countdown earns space beside the percentage.
-const showsResetCountdown = (driver: ServerProvider["driver"] | undefined) =>
-  driver === "antigravity";
-
 function openUsageLimits() {
   saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
 }
+
 export function ThreadDetailsUsage({
   environmentId,
   providerInstanceId,
@@ -112,6 +99,7 @@ export function ThreadDetailsUsage({
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
+
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
@@ -192,8 +180,6 @@ export function ThreadDetailsUsage({
         ) : null}
         {groups.map(({ key, group, limits, weeklyLimits }) => {
           const { driver, accountLabel, window: first } = group[0];
-          const shortPeriods = model !== null && supportsShortPeriods(driver);
-          const showReset = showsResetCountdown(driver);
           const pool = "members" in first ? first : null;
           const label =
             (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
@@ -223,9 +209,7 @@ export function ThreadDetailsUsage({
                   <span className="truncate">{label}</span>
                   {weekly ? (
                     <span className="truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:hidden">
-                      {shortPeriods
-                        ? quotaPeriodLabel(weekly.reading.window, gt`Week`)
-                        : weekly.reading.window.label}
+                      {weekly.reading.window.label}
                     </span>
                   ) : null}
                   {accountLabel ? (
@@ -281,14 +265,7 @@ export function ThreadDetailsUsage({
                 <div className="mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
                   {limits.flatMap(({ key, reading }) => {
                     const { weeklyMembers } = reading;
-                    const props = {
-                      anchor: limitsRef,
-                      now,
-                      showUsed,
-                      accountLabel,
-                      shortPeriods,
-                      showReset,
-                    };
+                    const props = { anchor: limitsRef, now, showUsed, accountLabel };
                     if (!weeklyMembers) {
                       return <LimitRow key={key} {...props} reading={reading} />;
                     }
@@ -328,11 +305,11 @@ function UsageAccessRow({
   if (provider === undefined) return null;
   return (
     <>
-      <div className="col-span-full grid h-6 grid-cols-subgrid items-center px-2.5">
+      <div className="col-span-3 grid h-6 grid-cols-subgrid items-center px-2.5">
         <span className="text-muted-foreground">
           {gt({ context: "usage limits row label" })`Limits`}
         </span>
-        <span className="col-[2/-1] text-end">
+        <span className="col-span-2 text-end">
           {canAnswer ? (
             <Button size="micro" variant="outline" onClick={() => setOpen(true)}>
               {gt({ context: "allow reading an agent's usage limits" })`Set up`}
@@ -476,8 +453,6 @@ function LimitRow({
   now,
   accountLabel,
   showUsed,
-  shortPeriods = false,
-  showReset = false,
 }: {
   readonly anchor: RefObject<HTMLDivElement | null>;
   readonly reading: ReturnType<typeof limitReading>;
@@ -485,8 +460,6 @@ function LimitRow({
   readonly now: number;
   readonly accountLabel: string | undefined;
   readonly showUsed: boolean;
-  readonly shortPeriods?: boolean;
-  readonly showReset?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -531,10 +504,7 @@ function LimitRow({
       ? gt`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`
       : gt`${{ label: window.label }}: ${{ left }}% left`;
   const ariaValue = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
-  const displayLabel = shortPeriods ? quotaPeriodLabel(window, gt`Week`) : window.label;
-  const hasCountdown = showReset && resetAt - now >= 60_000;
-  const wide =
-    member !== undefined || displayLabel.length > 9 || displayLabel.includes("·") || hasCountdown;
+  const wide = member !== undefined || window.label.length > 9 || window.label.includes("·");
   return (
     <Tooltip>
       <TooltipTrigger
@@ -549,7 +519,7 @@ function LimitRow({
               ...(account ? [account] : []),
             ].join(". ")}
             className={cn(
-              "group relative isolate flex min-h-8 min-w-[min(7rem,100%)] grow items-center justify-between gap-1 rounded-md px-2 py-1 text-foreground/80 outline-none hover:text-foreground hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:active:bg-white/[0.12] dark:data-popup-open:bg-white/[0.08]",
+              "relative isolate flex min-h-8 min-w-[min(7rem,100%)] grow items-center justify-between gap-1 rounded-md px-2 py-1 text-foreground/80 outline-none hover:text-foreground hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:active:bg-white/[0.12] dark:data-popup-open:bg-white/[0.08]",
               wide ? "basis-full" : "basis-[45%]",
             )}
           />
@@ -578,25 +548,22 @@ function LimitRow({
           ) : null}
         </span>
         <span className="flex min-w-0 items-center gap-1.5 wrap-anywhere">
-          {displayLabel}
+          {window.label}
           {chip ? (
             <AccountChip email={chip} />
           ) : name ? (
             <span className="truncate text-muted-foreground">{name}</span>
           ) : null}
         </span>
-        <span className="inline-flex shrink-0 items-center gap-2">
-          <span
-            className={cn(
-              "inline-flex items-center gap-0.5 font-medium tabular-nums",
-              limitValueColor(tone),
-              tone && "light:brightness-85",
-            )}
-          >
-            {ahead ? <TrendingUpIcon className="size-3" aria-hidden /> : null}
-            {displayed}%
-          </span>
-          {hasCountdown ? <ResetCountdown ms={resetAt - now} /> : null}
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-0.5 font-medium tabular-nums",
+            limitValueColor(tone),
+            tone && "light:brightness-85",
+          )}
+        >
+          {ahead ? <TrendingUpIcon className="size-3" aria-hidden /> : null}
+          {displayed}%
         </span>
       </TooltipTrigger>
       <TooltipPopup anchor={anchor} side="left" sideOffset={16}>
@@ -644,7 +611,7 @@ export function UsageRow({
   const rowProps = {
     "aria-label": [gt`${{ label }}: ${{ value: ariaValue }}`, ...description].join(". "),
     className: cn(
-      "col-span-full grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
+      "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
       opensUsage
         ? "group cursor-pointer active:bg-black/[0.06] dark:active:bg-white/[0.12]"
         : "cursor-default",
@@ -695,7 +662,7 @@ export function UsageRow({
           className={cn(
             // Text-only rows span the bar column so they never widen the shared value column.
             "text-end font-medium whitespace-nowrap tabular-nums",
-            fill === null && "col-[2/-1]",
+            fill === null && "col-span-2",
             tone === "error"
               ? "text-error-foreground"
               : tone === "warning"
